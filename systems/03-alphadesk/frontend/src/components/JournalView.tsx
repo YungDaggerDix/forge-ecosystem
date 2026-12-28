@@ -124,7 +124,7 @@ export default function JournalView() {
                 <div className="panel-header">
                   <span className="panel-title">Theoretical System R (Cyan) vs. Your Executed R (Emerald)</span>
                 </div>
-                <div style={{ padding: "8px", background: "#0c1117" }}>
+                <div style={{ padding: "8px", background: "#040609" }}>
                   <EquityChart
                     primary={leakage.equity_comparison.map((pt) => ({
                       time: Math.floor(pt.timestamp / 1000),

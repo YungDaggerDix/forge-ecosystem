@@ -1,4 +1,4 @@
-"""Canonical Pydantic v2 schemas shared across AlphaDesk Quant and Forge Ecosystem."""
+"""Canonical Pydantic v2 schemas shared across AlphaDesk Quant v2 and Forge Ecosystem."""
 
 from __future__ import annotations
 
@@ -36,6 +36,8 @@ SkipReason = Literal[
     "manual_override",
     "other",
 ]
+MacroImpactTier = Literal["HIGH", "MEDIUM", "LOW", "HOLIDAY"]
+NewsSentiment = Literal["BULLISH", "BEARISH", "NEUTRAL"]
 
 
 def utc_now() -> datetime:
@@ -87,6 +89,18 @@ class IndicatorCondition(BaseModel):
         "VOLUME_SPIKE",
         "PULLBACK_TO_EMA",
         "CONTINUATION_BREAKOUT",
+        # v2 Institutional & Smart-Money Causal Criteria
+        "PRICE_VS_VWAP",
+        "ADX_TREND_STRENGTH",
+        "SUPERTREND_ALIGNED",
+        "LIQUIDITY_SWEEP_RECLAIM",
+        "FVG_IMBALANCE_FILL",
+        "BOLLINGER_SQUEEZE_BREAKOUT",
+        "MACD_HISTOGRAM_BIAS",
+        "ATR_VOLATILITY_BAND",
+        "SESSION_UTC_WINDOW",
+        "FUNDING_RATE_FILTER",
+        "AVOID_RED_FOLDER_NEWS",
     ]
     timeframe: Timeframe = "30m"
     params: dict[str, Any] = Field(default_factory=dict)
@@ -98,13 +112,18 @@ class RiskModelSpec(BaseModel):
     take_profit_rr: list[float] = Field(default_factory=lambda: [1.5, 2.5, 3.5])
     tp_weights: list[float] = Field(default_factory=lambda: [0.4, 0.35, 0.25])
     risk_per_trade_pct: float = Field(default=1.0, gt=0, le=10.0)
+    sizing_mode: Literal["COMPOUND_PCT", "FIXED_RISK_USD"] = "COMPOUND_PCT"
+    fixed_risk_usd: float = Field(default=100.0, gt=0)
     move_sl_to_be_at_r: float | None = Field(default=1.0, ge=0.2)
+    trailing_stop_mode: Literal["NONE", "ATR_TRAIL", "EMA_TRAIL", "SWING_TRAIL"] = "NONE"
+    trailing_stop_value: float = Field(default=1.5, gt=0)
+    daily_max_loss_r: float | None = Field(default=None, ge=0.5, le=20.0)
     max_bars_in_trade: int = Field(default=96, ge=2, le=2000)
 
     @field_validator("tp_weights")
     @classmethod
     def validate_weights(cls, v: list[float]) -> list[float]:
-        if not v or abs(sum(v) - 1.0) > 0.02:
+        if not v or abs(sum(v) - 1.0) > 0.03:
             raise ValueError("tp_weights must sum to 1.0")
         return v
 
@@ -125,6 +144,13 @@ class StrategySpec(BaseModel):
     symbols: list[str] = Field(default_factory=lambda: ["BTCUSDT"])
     execution_timeframe: Timeframe = "30m"
     htf_timeframe: Timeframe = "4h"
+    filter_logic: Literal["AND", "OR"] = "AND"
+    trigger_logic: Literal["AND", "OR"] = "AND"
+    entry_order_type: Literal["MARKET_NEXT_OPEN", "LIMIT_PULLBACK_EMA", "LIMIT_ATR_OFFSET", "STOP_BREAKOUT"] = (
+        "MARKET_NEXT_OPEN"
+    )
+    entry_limit_offset_atr: float = Field(default=0.25, ge=0.0, le=3.0)
+    entry_limit_expiry_bars: int = Field(default=4, ge=1, le=48)
     trend_filters: list[IndicatorCondition] = Field(default_factory=list)
     entry_triggers: list[IndicatorCondition] = Field(default_factory=list)
     key_level_lookback: int = Field(default=20, ge=5, le=200)
@@ -144,7 +170,7 @@ class SimulatedTrade(BaseModel):
     stop_loss: float
     take_profits: list[float]
     exit_price: float
-    exit_reason: Literal["TP1", "TP2", "TP3", "STOP_LOSS", "BREAKEVEN", "TIME_EXIT"]
+    exit_reason: Literal["TP1", "TP2", "TP3", "TP4", "STOP_LOSS", "TRAILING_STOP", "BREAKEVEN", "TIME_EXIT"]
     gross_r: float
     net_r: float
     net_pnl_usd: float
@@ -179,9 +205,29 @@ class BacktestRequest(BaseModel):
     strategy: StrategySpec
     symbol: str = "BTCUSDT"
     days: int = Field(default=180, ge=7, le=1825)
+    start_date: str | None = None
+    end_date: str | None = None
     initial_capital: float = Field(default=10000.0, gt=100.0)
     run_monte_carlo: bool = True
     monte_carlo_runs: int = Field(default=500, ge=100, le=5000)
+
+
+class PortfolioBacktestRequest(BaseModel):
+    strategy: StrategySpec
+    symbols: list[str] = Field(default_factory=lambda: ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+    days: int = Field(default=90, ge=14, le=1095)
+    initial_capital: float = Field(default=10000.0, gt=100.0)
+
+
+class ParameterSweepRequest(BaseModel):
+    strategy: StrategySpec
+    symbol: str = "BTCUSDT"
+    days: int = Field(default=90, ge=14, le=730)
+    initial_capital: float = Field(default=10000.0, gt=100.0)
+    x_param: Literal["ema_fast", "stop_loss_value", "tp1_rr", "cooldown_bars"] = "stop_loss_value"
+    x_values: list[float] = Field(default_factory=lambda: [1.0, 1.5, 2.0, 2.5])
+    y_param: Literal["ema_fast", "stop_loss_value", "tp1_rr", "cooldown_bars"] = "tp1_rr"
+    y_values: list[float] = Field(default_factory=lambda: [1.2, 1.5, 2.0, 2.5])
 
 
 class BacktestReport(BaseModel):
@@ -254,6 +300,7 @@ class TradeSetupAlert(BaseModel):
     ml_confidence: float = Field(ge=0.0, le=1.0)
     regime: MarketRegime
     rationale: list[str] = Field(default_factory=list)
+    news_risk_warning: str | None = None
     status: TradeStatus = "ALERTED"
     skip_reason: SkipReason | None = None
     user_notes: str = ""
@@ -262,6 +309,20 @@ class TradeSetupAlert(BaseModel):
     actual_r: float | None = None
     shadow_outcome_r: float | None = None
     shadow_status: Literal["OPEN", "HIT_TP1", "HIT_TP2", "HIT_TP3", "HIT_SL", "EXPIRED"] = "OPEN"
+
+
+class ManualTradeCreateRequest(BaseModel):
+    symbol: str = "BTCUSDT"
+    timeframe: Timeframe = "30m"
+    htf_timeframe: Timeframe = "4h"
+    direction: Direction = "LONG"
+    entry_price: float = Field(..., gt=0)
+    stop_loss: float = Field(..., gt=0)
+    take_profits: list[float] = Field(default_factory=list)
+    account_equity_usd: float = Field(default=10000.0, gt=0)
+    risk_per_trade_pct: float = Field(default=1.0, gt=0, le=10.0)
+    strategy_name: str = "Manual Entered Trade"
+    notes: str = ""
 
 
 class JournalUpdateRequest(BaseModel):
@@ -300,11 +361,97 @@ class MLModelStatus(BaseModel):
     feature_importances: dict[str, float] = Field(default_factory=dict)
 
 
+# --- S3.8 Macro Economic Calendar, Crypto News & Outcome Estimator ---
+class MacroCalendarEvent(BaseModel):
+    event_id: str
+    title: str
+    country: str
+    impact: MacroImpactTier
+    timestamp_ms: int
+    iso_time: str
+    forecast: str = ""
+    previous: str = ""
+    minutes_until: int
+    crypto_sensitivity: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"] = "LOW"
+    expected_atr_multiplier: float = 1.0
+    source: str = "ForexFactory"
+
+
+class CryptoNewsItem(BaseModel):
+    news_id: str
+    title: str
+    source: str
+    published_at_ms: int
+    iso_time: str
+    url: str = ""
+    summary: str = ""
+    sentiment: NewsSentiment = "NEUTRAL"
+    sentiment_score: float = 0.0
+    affected_assets: list[str] = Field(default_factory=list)
+    urgency: Literal["BREAKING", "HIGH", "NORMAL"] = "NORMAL"
+
+
+class ManualTradeEvalRequest(BaseModel):
+    symbol: str = "BTCUSDT"
+    timeframe: Timeframe = "30m"
+    direction: Direction = "LONG"
+    entry_price: float = Field(..., gt=0)
+    stop_loss: float = Field(..., gt=0)
+    take_profits: list[float] = Field(default_factory=list)
+    account_equity_usd: float = Field(default=10000.0, gt=0)
+    risk_per_trade_pct: float = Field(default=1.0, gt=0, le=10.0)
+    hold_horizon_hours: int = Field(default=24, ge=1, le=168)
+    trade_state: Literal["UPCOMING", "ENTERED_ACTIVE"] = "ENTERED_ACTIVE"
+    notes: str = ""
+
+
+class ScenarioProjection(BaseModel):
+    scenario: Literal["HAWKISH_RISK_OFF", "DOVISH_RISK_ON", "IN_LINE_MEAN_REVERT"]
+    label: str
+    probability_weight_pct: int
+    expected_move_pct: float
+    projected_price: float
+    estimated_r_outcome: float
+    estimated_pnl_usd: float
+    trigger_conditions: str
+    recommended_action: str
+
+
+class TradeOutcomeEstimate(BaseModel):
+    symbol: str
+    direction: Direction
+    trade_state: Literal["UPCOMING", "ENTERED_ACTIVE"]
+    live_price: float
+    entry_price: float
+    stop_loss: float
+    take_profits: list[float]
+    distance_to_sl_pct: float
+    primary_rr: float
+    position_units: float
+    notional_usd: float
+    max_risk_usd: float
+    live_atr_pct: float
+    expected_event_wick_pct: float
+    stop_sweep_risk: Literal["LOW", "MODERATE", "HIGH", "EXTREME"]
+    stop_sweep_probability_pct: int
+    regime: MarketRegime
+    ml_directional_confidence: float
+    macro_sentiment_bias: NewsSentiment
+    news_sentiment_score: float
+    colliding_events: list[MacroCalendarEvent] = Field(default_factory=list)
+    relevant_headlines: list[CryptoNewsItem] = Field(default_factory=list)
+    scenarios: list[ScenarioProjection] = Field(default_factory=list)
+    composite_expected_r: float
+    risk_recommendations: list[str] = Field(default_factory=list)
+    ai_executive_brief: str = ""
+
+
 class ConsultantQueryRequest(BaseModel):
     message: str
     symbol: str | None = "BTCUSDT"
     timeframe: Timeframe | None = "30m"
     include_journal_context: bool = True
+    include_macro_news: bool = True
     history: list[dict[str, str]] = Field(default_factory=list)
 
 

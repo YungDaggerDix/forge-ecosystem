@@ -239,7 +239,7 @@ export default function WatchlistView({ selectedSymbol, onSelectSymbol }: Watchl
             </div>
           </div>
 
-          <div style={{ position: "relative", minHeight: "430px", background: "#0c1117" }}>
+          <div style={{ position: "relative", minHeight: "460px", background: "#040609" }}>
             {loadingChart && !chartData ? (
               <div style={{ padding: "48px", textAlign: "center", color: "var(--text-secondary)" }}>
                 Syncing Parquet lakehouse &amp; live exchange candles for {selectedSymbol}...
@@ -250,7 +250,7 @@ export default function WatchlistView({ selectedSymbol, onSelectSymbol }: Watchl
                 keyLevels={chartData.key_levels}
                 showEmas={showEmas}
                 showLevels={showLevels}
-                height={430}
+                height={460}
               />
             ) : null}
           </div>
@@ -271,7 +271,7 @@ export default function WatchlistView({ selectedSymbol, onSelectSymbol }: Watchl
                 <div className="mono" style={{ marginTop: "4px", fontSize: "13px" }}>
                   <span className="text-cyan">EMA12 {fmtPrice(lastCandle.ema12)}</span>
                   {" · "}
-                  <span style={{ color: "var(--gold)" }}>EMA21 {fmtPrice(lastCandle.ema21)}</span>
+                  <span className="text-amber">EMA21 {fmtPrice(lastCandle.ema21)}</span>
                 </div>
                 <div className="kpi-sub" style={{ marginTop: "2px" }}>
                   {lastCandle.close > lastCandle.ema12 && lastCandle.ema12 > lastCandle.ema21 ? (

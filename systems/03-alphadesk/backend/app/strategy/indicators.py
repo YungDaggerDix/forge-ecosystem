@@ -1,4 +1,4 @@
-"""Strictly causal (zero-lookahead) technical indicators, key-level detection, and HTF->LTF alignment."""
+"""Strictly causal (zero-lookahead) technical & smart-money indicators, key levels, and HTF->LTF alignment."""
 
 from __future__ import annotations
 
@@ -66,6 +66,233 @@ def compute_rsi(closes: np.ndarray, period: int = 14) -> np.ndarray:
     return rsi
 
 
+def compute_vwap_daily(
+    timestamps_ms: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    volumes: np.ndarray,
+) -> np.ndarray:
+    """Strictly causal UTC daily-resetting VWAP."""
+    n = len(closes)
+    out = np.full(n, np.nan, dtype=np.float64)
+    if n == 0:
+        return out
+    cum_pv = 0.0
+    cum_v = 0.0
+    prev_day = -1
+    for i in range(n):
+        day = int(timestamps_ms[i] // 86_400_000)
+        if day != prev_day:
+            cum_pv = 0.0
+            cum_v = 0.0
+            prev_day = day
+        tp = (float(highs[i]) + float(lows[i]) + float(closes[i])) / 3.0
+        v = max(float(volumes[i]), 1e-9)
+        cum_pv += tp * v
+        cum_v += v
+        out[i] = cum_pv / cum_v
+    return out
+
+
+def compute_adx(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int = 14) -> np.ndarray:
+    """Strictly causal Wilder Average Directional Index (ADX)."""
+    n = len(closes)
+    adx = np.full(n, 0.0, dtype=np.float64)
+    if n < 3:
+        return adx
+
+    tr = np.zeros(n, dtype=np.float64)
+    plus_dm = np.zeros(n, dtype=np.float64)
+    minus_dm = np.zeros(n, dtype=np.float64)
+
+    for i in range(1, n):
+        up_move = float(highs[i] - highs[i - 1])
+        down_move = float(lows[i - 1] - lows[i])
+        plus_dm[i] = up_move if (up_move > down_move and up_move > 0) else 0.0
+        minus_dm[i] = down_move if (down_move > up_move and down_move > 0) else 0.0
+        tr[i] = max(
+            float(highs[i] - lows[i]),
+            abs(float(highs[i] - closes[i - 1])),
+            abs(float(lows[i] - closes[i - 1])),
+        )
+
+    alpha = 1.0 / period
+    sm_tr = tr[1]
+    sm_p = plus_dm[1]
+    sm_m = minus_dm[1]
+    sm_dx = 0.0
+
+    for i in range(1, n):
+        sm_tr = alpha * tr[i] + (1.0 - alpha) * sm_tr
+        sm_p = alpha * plus_dm[i] + (1.0 - alpha) * sm_p
+        sm_m = alpha * minus_dm[i] + (1.0 - alpha) * sm_m
+        pdi = (100.0 * sm_p / sm_tr) if sm_tr > 1e-12 else 0.0
+        mdi = (100.0 * sm_m / sm_tr) if sm_tr > 1e-12 else 0.0
+        dx = (100.0 * abs(pdi - mdi) / (pdi + mdi)) if (pdi + mdi) > 1e-12 else 0.0
+        sm_dx = alpha * dx + (1.0 - alpha) * sm_dx
+        adx[i] = sm_dx
+    return adx
+
+
+def compute_supertrend(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    period: int = 10,
+    multiplier: float = 3.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal Supertrend returning (trend_line, direction_int: +1 bull, -1 bear)."""
+    n = len(closes)
+    if n == 0:
+        return np.array([]), np.array([], dtype=np.int8)
+    atr = compute_atr(highs, lows, closes, period)
+    hl2 = (highs + lows) / 2.0
+    basic_ub = hl2 + multiplier * atr
+    basic_lb = hl2 - multiplier * atr
+
+    final_ub = np.copy(basic_ub)
+    final_lb = np.copy(basic_lb)
+    direction = np.ones(n, dtype=np.int8)
+    line = np.copy(basic_lb)
+
+    for i in range(1, n):
+        final_ub[i] = (
+            basic_ub[i]
+            if (basic_ub[i] < final_ub[i - 1] or closes[i - 1] > final_ub[i - 1])
+            else final_ub[i - 1]
+        )
+        final_lb[i] = (
+            basic_lb[i]
+            if (basic_lb[i] > final_lb[i - 1] or closes[i - 1] < final_lb[i - 1])
+            else final_lb[i - 1]
+        )
+        if direction[i - 1] == 1:
+            if closes[i] < final_lb[i]:
+                direction[i] = -1
+                line[i] = final_ub[i]
+            else:
+                direction[i] = 1
+                line[i] = final_lb[i]
+        else:
+            if closes[i] > final_ub[i]:
+                direction[i] = 1
+                line[i] = final_lb[i]
+            else:
+                direction[i] = -1
+                line[i] = final_ub[i]
+    return line, direction
+
+
+def compute_macd(
+    closes: np.ndarray,
+    fast: int = 12,
+    slow: int = 26,
+    signal: int = 9,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Strictly causal MACD line, signal line, and histogram."""
+    ema_f = compute_ema(closes, fast)
+    ema_s = compute_ema(closes, slow)
+    macd_line = ema_f - ema_s
+    sig_line = compute_ema(np.nan_to_num(macd_line, nan=0.0), signal)
+    hist = macd_line - sig_line
+    return macd_line, sig_line, hist
+
+
+def compute_bollinger_bands(
+    closes: np.ndarray,
+    period: int = 20,
+    std_mult: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Strictly causal Bollinger Bands returning (upper, mid, lower, bandwidth_pct)."""
+    n = len(closes)
+    upper = np.full(n, np.nan, dtype=np.float64)
+    mid = np.full(n, np.nan, dtype=np.float64)
+    lower = np.full(n, np.nan, dtype=np.float64)
+    bw = np.full(n, np.nan, dtype=np.float64)
+    for i in range(period - 1, n):
+        win = closes[i - period + 1 : i + 1]
+        m = float(np.mean(win))
+        s = float(np.std(win))
+        mid[i] = m
+        upper[i] = m + std_mult * s
+        lower[i] = m - std_mult * s
+        bw[i] = ((upper[i] - lower[i]) / max(m, 1e-9)) * 100.0
+    return upper, mid, lower, bw
+
+
+def detect_causal_liquidity_sweeps(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    lookback: int = 20,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal sweep-and-reclaim detector (zero lookahead).
+
+    - Bullish sweep at bar `t`: `lows[t] < min(lows[t-lookback:t])` AND `closes[t] > min(lows[t-lookback:t])`
+    - Bearish sweep at bar `t`: `highs[t] > max(highs[t-lookback:t])` AND `closes[t] < max(highs[t-lookback:t])`
+    """
+    n = len(closes)
+    bull_sweep = np.zeros(n, dtype=bool)
+    bear_sweep = np.zeros(n, dtype=bool)
+    for t in range(lookback, n):
+        prior_lo = float(np.min(lows[t - lookback : t]))
+        prior_hi = float(np.max(highs[t - lookback : t]))
+        if lows[t] < prior_lo and closes[t] > prior_lo:
+            bull_sweep[t] = True
+        if highs[t] > prior_hi and closes[t] < prior_hi:
+            bear_sweep[t] = True
+    return bull_sweep, bear_sweep
+
+
+def detect_causal_fvg_retest(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    max_age_bars: int = 24,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal Fair Value Gap (FVG) zone creation & mitigation retest detector.
+
+    A 3-candle bullish FVG completes at bar `t` when `lows[t] > highs[t-2]`.
+    Returns boolean masks when price cleanly taps an unmitigated recent FVG and holds direction.
+    """
+    n = len(closes)
+    bull_fvg_hit = np.zeros(n, dtype=bool)
+    bear_fvg_hit = np.zeros(n, dtype=bool)
+    active_bull: list[tuple[int, float, float]] = []  # (created_t, gap_low, gap_high)
+    active_bear: list[tuple[int, float, float]] = []
+
+    for t in range(2, n):
+        # Test taps against previously formed (strictly causal) FVGs
+        still_bull: list[tuple[int, float, float]] = []
+        for created_t, g_lo, g_hi in active_bull:
+            if (t - created_t) > max_age_bars:
+                continue
+            if lows[t] <= g_hi and closes[t] >= g_lo:
+                bull_fvg_hit[t] = True
+            if closes[t] >= g_lo:
+                still_bull.append((created_t, g_lo, g_hi))
+        active_bull = still_bull
+
+        still_bear: list[tuple[int, float, float]] = []
+        for created_t, g_lo, g_hi in active_bear:
+            if (t - created_t) > max_age_bars:
+                continue
+            if highs[t] >= g_lo and closes[t] <= g_hi:
+                bear_fvg_hit[t] = True
+            if closes[t] <= g_hi:
+                still_bear.append((created_t, g_lo, g_hi))
+        active_bear = still_bear
+
+        # Register newly completed 3-candle FVG at bar `t` (knowable only at close of bar `t`)
+        if lows[t] > highs[t - 2]:
+            active_bull.append((t, float(highs[t - 2]), float(lows[t])))
+        if highs[t] < lows[t - 2]:
+            active_bear.append((t, float(highs[t]), float(lows[t - 2])))
+
+    return bull_fvg_hit, bear_fvg_hit
+
+
 def detect_causal_key_levels(
     highs: np.ndarray,
     lows: np.ndarray,
@@ -87,7 +314,6 @@ def detect_causal_key_levels(
     confirmed_lows: list[tuple[int, float]] = []
 
     for t in range(n):
-        # Candidate pivot whose right-side confirmation just finished at bar `t`
         j = t - pivot_window
         if j >= pivot_window:
             window_h = highs[j - pivot_window : t + 1]
@@ -97,14 +323,12 @@ def detect_causal_key_levels(
             if lows[j] <= np.min(window_l) and lows[j] < lows[j - 1]:
                 confirmed_lows.append((j, float(lows[j])))
 
-        # Keep most recent confirmed pivot within lookback, or fallback to causal rolling max/min
         valid_h = [p for idx, p in confirmed_highs if (t - idx) <= lookback * 3]
         valid_l = [p for idx, p in confirmed_lows if (t - idx) <= lookback * 3]
 
         if valid_h:
             resistance[t] = valid_h[-1]
         elif t >= lookback:
-            # Causal rolling max EXCLUDING current bar `t` (so breakout on bar `t` compares to prior structure)
             resistance[t] = float(np.max(highs[t - lookback : t]))
 
         if valid_l:
@@ -153,7 +377,6 @@ def extract_recent_confirmed_levels(
                 }
             )
 
-    # Deduplicate levels within 0.35% of each other, keeping newest
     deduped: list[dict[str, float | int | str]] = []
     for lvl in reversed(found):
         price = float(lvl["price"])
@@ -169,16 +392,11 @@ def align_htf_to_ltf_causal(
     htf_close_ts: np.ndarray,
     htf_arrays: dict[str, np.ndarray],
 ) -> dict[str, np.ndarray]:
-    """Strictly causal HTF->LTF alignment.
-
-    Maps each LTF bar `i` to the most recent HTF bar `k` whose `close_timestamp <= ltf_open_ts[i]`.
-    Prevents intra-bar 4H peeking completely.
-    """
+    """Strictly causal HTF->LTF alignment (`htf.close_timestamp <= ltf.open_timestamp`)."""
     n_ltf = len(ltf_open_ts)
     if len(htf_close_ts) == 0:
         return {k: np.full(n_ltf, np.nan, dtype=np.float64) for k in htf_arrays}
 
-    # searchsorted(..., side='right') - 1 gives largest k where htf_close_ts[k] <= ltf_open_ts[i]
     idx = np.searchsorted(htf_close_ts, ltf_open_ts, side="right") - 1
     aligned: dict[str, np.ndarray] = {}
     for col, arr in htf_arrays.items():
@@ -216,7 +434,6 @@ def classify_regime_series(
             continue
         c = closes[i]
         vol_pct = atr14[i] / max(c, 1e-9)
-        # Causal 20-bar efficiency ratio = net move / total path
         net_move = abs(closes[i] - closes[i - 20])
         path = float(np.sum(np.abs(np.diff(closes[i - 20 : i + 1]))))
         er = net_move / max(path, 1e-9)

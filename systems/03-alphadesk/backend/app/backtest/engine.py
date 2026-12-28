@@ -1,16 +1,19 @@
-"""Institutional-grade anti-lookahead crypto strategy backtesting engine.
+"""Institutional-grade anti-lookahead crypto backtesting engine (v2).
 
-Key guarantees:
-- Strict causal indicator & HTF-close alignment (zero future peeking).
-- Conservative intra-bar execution (if SL and TP fall inside the same bar, SL is assumed hit first).
-- Realistic fees (maker/taker), slippage, and perp funding drag.
-- Walk-Forward out-of-sample split + Monte Carlo bootstrap drawdown distribution.
+v2 Capabilities:
+- Strictly causal indicator & HTF-close alignment (zero future peeking).
+- Entry order execution modes: MARKET_NEXT_OPEN, LIMIT_PULLBACK_EMA, LIMIT_ATR_OFFSET, STOP_BREAKOUT (with bar expiry).
+- Dynamic Trailing Stops (ATR_TRAIL, EMA_TRAIL, SWING_TRAIL), Breakeven shift, and up to 4-tier TP ladders.
+- Daily Max Loss Circuit Breaker (-X R per UTC day) + Fixed USD vs Compounding % sizing.
+- Multi-Pair Synchronized Portfolio Backtesting & 2D Parameter Sensitivity Heatmap Sweeps.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -170,6 +173,24 @@ def run_monte_carlo(
     )
 
 
+def _filter_df_by_dates(df: pl.DataFrame, start_date: str | None, end_date: str | None) -> pl.DataFrame:
+    out = df
+    if start_date:
+        try:
+            s_ms = int(datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc).timestamp() * 1000)
+            out = out.filter(pl.col("timestamp") >= s_ms)
+        except Exception:
+            pass
+    if end_date:
+        try:
+            e_dt = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
+            e_ms = int((e_dt.timestamp() + 86400) * 1000)
+            out = out.filter(pl.col("timestamp") <= e_ms)
+        except Exception:
+            pass
+    return out
+
+
 def run_backtest(
     ltf_df: pl.DataFrame,
     htf_df: pl.DataFrame,
@@ -179,25 +200,30 @@ def run_backtest(
     initial_capital: float = 10000.0,
     compute_monte_carlo: bool = True,
     monte_carlo_runs: int = 500,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    red_folder_timestamps_ms: list[int] | None = None,
 ) -> BacktestReport:
-    """Execute strict causal bar-by-bar simulation with realistic fees, slippage, and partial TPs."""
-    n = ltf_df.height
+    """Execute strict causal bar-by-bar simulation with v2 entry modes, trailing stops & circuit breakers."""
+    ltf_filtered = _filter_df_by_dates(ltf_df, start_date, end_date)
+    n = ltf_filtered.height
     if n < 30:
         raise ValueError(f"Insufficient historical bars ({n}) to run backtest for {symbol}")
 
-    evaluated = evaluate_strategy_signals(ltf_df, htf_df, spec)
+    evaluated = evaluate_strategy_signals(ltf_filtered, htf_df, spec, red_folder_timestamps_ms=red_folder_timestamps_ms)
     signals: np.ndarray = evaluated["signals"]  # type: ignore[assignment]
+    ema_fast: np.ndarray = evaluated["ema_fast"]  # type: ignore[assignment]
     ema_slow: np.ndarray = evaluated["ema_slow"]  # type: ignore[assignment]
     atr14: np.ndarray = evaluated["atr14"]  # type: ignore[assignment]
     regimes: list[str] = evaluated["regimes"]  # type: ignore[assignment]
     htf_res: np.ndarray = evaluated["htf_resistance"]  # type: ignore[assignment]
     htf_sup: np.ndarray = evaluated["htf_support"]  # type: ignore[assignment]
 
-    ts = ltf_df["timestamp"].to_numpy()
-    opens = ltf_df["open"].to_numpy()
-    highs = ltf_df["high"].to_numpy()
-    lows = ltf_df["low"].to_numpy()
-    closes = ltf_df["close"].to_numpy()
+    ts = ltf_filtered["timestamp"].to_numpy()
+    opens = ltf_filtered["open"].to_numpy()
+    highs = ltf_filtered["high"].to_numpy()
+    lows = ltf_filtered["low"].to_numpy()
+    closes = ltf_filtered["close"].to_numpy()
 
     risk = spec.risk_model
     fric = spec.friction
@@ -211,6 +237,7 @@ def run_backtest(
 
     trades: list[SimulatedTrade] = []
     equity_curve: list[dict[str, float | int]] = [{"timestamp": int(ts[0]), "equity": round(equity, 2), "drawdown_pct": 0.0}]
+    daily_loss_r: dict[int, float] = {}
 
     i = 0
     cooldown_until = -1
@@ -221,10 +248,63 @@ def run_backtest(
             i += 1
             continue
 
-        # Enter conservatively at NEXT bar open (zero same-bar close/fill illusion)
-        entry_bar = i + 1
-        raw_entry = float(opens[entry_bar])
-        entry_price = raw_entry * (1.0 + slip_frac) if spec.direction == "LONG" else raw_entry * (1.0 - slip_frac)
+        # Daily Max Loss Circuit Breaker check
+        utc_day = int(ts[i] // 86_400_000)
+        if risk.daily_max_loss_r is not None and daily_loss_r.get(utc_day, 0.0) <= -risk.daily_max_loss_r:
+            i += 1
+            continue
+
+        # Determine entry bar & fill price per configured Entry Order Type (strictly after signal bar i)
+        entry_bar = -1
+        entry_price = 0.0
+        used_maker_entry = False
+
+        if spec.entry_order_type == "MARKET_NEXT_OPEN":
+            entry_bar = i + 1
+            raw_entry = float(opens[entry_bar])
+            entry_price = raw_entry * (1.0 + slip_frac) if spec.direction == "LONG" else raw_entry * (1.0 - slip_frac)
+        else:
+            max_wait = min(n - 1, i + spec.entry_limit_expiry_bars)
+            if spec.entry_order_type == "LIMIT_PULLBACK_EMA":
+                limit_px = float(ema_fast[i])
+                used_maker_entry = True
+                for w in range(i + 1, max_wait + 1):
+                    if spec.direction == "LONG" and float(lows[w]) <= limit_px:
+                        entry_bar = w
+                        entry_price = min(float(opens[w]), limit_px)
+                        break
+                    if spec.direction == "SHORT" and float(highs[w]) >= limit_px:
+                        entry_bar = w
+                        entry_price = max(float(opens[w]), limit_px)
+                        break
+            elif spec.entry_order_type == "LIMIT_ATR_OFFSET":
+                offset = float(atr14[i]) * spec.entry_limit_offset_atr
+                limit_px = float(closes[i]) - offset if spec.direction == "LONG" else float(closes[i]) + offset
+                used_maker_entry = True
+                for w in range(i + 1, max_wait + 1):
+                    if spec.direction == "LONG" and float(lows[w]) <= limit_px:
+                        entry_bar = w
+                        entry_price = min(float(opens[w]), limit_px)
+                        break
+                    if spec.direction == "SHORT" and float(highs[w]) >= limit_px:
+                        entry_bar = w
+                        entry_price = max(float(opens[w]), limit_px)
+                        break
+            elif spec.entry_order_type == "STOP_BREAKOUT":
+                stop_px = float(highs[i]) if spec.direction == "LONG" else float(lows[i])
+                for w in range(i + 1, max_wait + 1):
+                    if spec.direction == "LONG" and float(highs[w]) >= stop_px:
+                        entry_bar = w
+                        entry_price = max(float(opens[w]), stop_px) * (1.0 + slip_frac)
+                        break
+                    if spec.direction == "SHORT" and float(lows[w]) <= stop_px:
+                        entry_bar = w
+                        entry_price = min(float(opens[w]), stop_px) * (1.0 - slip_frac)
+                        break
+
+        if entry_bar < 0 or entry_bar >= n - 1:
+            i += 1
+            continue
 
         sl_price = compute_stop_loss(
             direction=spec.direction,
@@ -247,15 +327,21 @@ def run_backtest(
         else:
             tp_prices = [entry_price - rr * risk_per_unit for rr in risk.take_profit_rr]
 
-        risk_usd = equity * (risk.risk_per_trade_pct / 100.0)
+        risk_usd = (
+            min(equity * 0.25, risk.fixed_risk_usd)
+            if risk.sizing_mode == "FIXED_RISK_USD"
+            else equity * (risk.risk_per_trade_pct / 100.0)
+        )
         total_units = risk_usd / risk_per_unit
         remaining_weight = 1.0
         active_sl = sl_price
         be_moved = False
+        trail_active = False
         tp_hit_flags = [False] * len(tp_prices)
 
         realized_gross_r = 0.0
-        total_fees_usd = entry_price * total_units * taker_fee
+        entry_fee_rate = maker_fee if used_maker_entry else taker_fee
+        total_fees_usd = entry_price * total_units * entry_fee_rate
         exit_bar = min(n - 1, entry_bar + risk.max_bars_in_trade)
         exit_price = float(closes[exit_bar])
         last_reason: str = "TIME_EXIT"
@@ -265,7 +351,7 @@ def run_backtest(
             bl = float(lows[b])
             bc = float(closes[b])
 
-            # Conservative intra-bar rule: check stop loss FIRST
+            # Conservative intra-bar rule: check active stop loss FIRST
             sl_hit = (bl <= active_sl) if spec.direction == "LONG" else (bh >= active_sl)
             if sl_hit:
                 sl_fill = active_sl * (1.0 - slip_frac) if spec.direction == "LONG" else active_sl * (1.0 + slip_frac)
@@ -279,7 +365,12 @@ def run_backtest(
                 remaining_weight = 0.0
                 exit_bar = b
                 exit_price = sl_fill
-                last_reason = "BREAKEVEN" if be_moved and abs(active_sl - entry_price) < 1e-6 else "STOP_LOSS"
+                if trail_active and ((spec.direction == "LONG" and active_sl > entry_price) or (spec.direction == "SHORT" and active_sl < entry_price)):
+                    last_reason = "TRAILING_STOP"
+                elif be_moved and abs(active_sl - entry_price) < 1e-6:
+                    last_reason = "BREAKEVEN"
+                else:
+                    last_reason = "STOP_LOSS"
                 break
 
             # Check TP ladder in ascending order
@@ -296,7 +387,7 @@ def run_backtest(
                     total_fees_usd += tp_p * (total_units * w) * maker_fee
                     remaining_weight = max(0.0, remaining_weight - w)
                     exit_price = tp_p
-                    last_reason = f"TP{min(idx_tp + 1, 3)}"
+                    last_reason = f"TP{min(idx_tp + 1, 4)}"
 
             # Move SL to breakeven if threshold reached
             if risk.move_sl_to_be_at_r is not None and not be_moved:
@@ -307,8 +398,27 @@ def run_backtest(
                 )
                 reached_be = (bh >= be_trigger) if spec.direction == "LONG" else (bl <= be_trigger)
                 if reached_be:
-                    active_sl = entry_price
+                    active_sl = max(active_sl, entry_price) if spec.direction == "LONG" else min(active_sl, entry_price)
                     be_moved = True
+
+            # Advance causal dynamic Trailing Stop strictly AFTER bar b completes (for bar b+1)
+            if risk.trailing_stop_mode != "NONE" and remaining_weight > 0 and b > entry_bar:
+                cand_sl = active_sl
+                if risk.trailing_stop_mode == "ATR_TRAIL":
+                    dist = float(atr14[b]) * risk.trailing_stop_value
+                    cand_sl = (bc - dist) if spec.direction == "LONG" else (bc + dist)
+                elif risk.trailing_stop_mode == "EMA_TRAIL":
+                    cand_sl = float(ema_fast[b])
+                elif risk.trailing_stop_mode == "SWING_TRAIL":
+                    win_lo = max(entry_bar, b - 4)
+                    cand_sl = float(np.min(lows[win_lo : b + 1])) if spec.direction == "LONG" else float(np.max(highs[win_lo : b + 1]))
+
+                if spec.direction == "LONG" and cand_sl > active_sl and cand_sl < bc:
+                    active_sl = cand_sl
+                    trail_active = True
+                elif spec.direction == "SHORT" and cand_sl < active_sl and cand_sl > bc:
+                    active_sl = cand_sl
+                    trail_active = True
 
             if remaining_weight <= 1e-6:
                 exit_bar = b
@@ -328,7 +438,6 @@ def run_backtest(
                 last_reason = "TIME_EXIT"
                 break
 
-        # Funding drag approximation over hold duration
         hold_hours = max(0.0, (int(ts[exit_bar]) - int(ts[entry_bar])) / 3_600_000.0)
         funding_periods = hold_hours / 8.0
         funding_cost_usd = entry_price * total_units * (fric.funding_bps_per_8h / 10_000.0) * funding_periods
@@ -338,6 +447,9 @@ def run_backtest(
         net_pnl_usd = gross_pnl_usd - total_friction_usd
         net_r = net_pnl_usd / max(risk_usd, 1e-9)
         net_pnl_pct = (net_pnl_usd / max(equity, 1e-9)) * 100.0
+
+        exit_day = int(ts[exit_bar] // 86_400_000)
+        daily_loss_r[exit_day] = daily_loss_r.get(exit_day, 0.0) + net_r
 
         equity = max(1.0, equity + net_pnl_usd)
         if equity > peak_equity:
@@ -400,7 +512,6 @@ def run_backtest(
     gross_loss = abs(sum(p for p in net_pnls if p < 0))
     profit_factor = (gross_profit / gross_loss) if gross_loss > 1e-9 else (9.99 if gross_profit > 0 else 0.0)
 
-    # Longest losing streak
     longest_streak = 0
     curr_streak = 0
     for r in net_rs:
@@ -410,7 +521,6 @@ def run_backtest(
         else:
             curr_streak = 0
 
-    # Trade-level Sharpe & Sortino (annualized by observed trades/year)
     span_days = max(1.0, (int(ts[-1]) - int(ts[0])) / 86_400_000.0)
     trades_per_year = max(1.0, total_trades * (365.0 / span_days))
     if total_trades >= 2:
@@ -422,7 +532,6 @@ def run_backtest(
     else:
         sharpe, sortino = 0.0, 0.0
 
-    # Regime breakdown
     regime_breakdown: dict[str, dict[str, float | int]] = {}
     for reg in ("TRENDING_UP", "TRENDING_DOWN", "RANGING", "HIGH_VOL_CHOP", "UNKNOWN"):
         r_trades = [t for t in trades if t.regime_at_entry == reg]
@@ -436,7 +545,6 @@ def run_backtest(
             "total_r": round(float(np.sum(r_vals)), 2),
         }
 
-    # Walk-Forward In-Sample (65%) vs Out-of-Sample (35%) split
     warnings: list[str] = []
     wf_summary: WalkForwardSummary | None = None
     if total_trades >= 6:
@@ -520,3 +628,159 @@ def run_backtest(
         trades=trades,
         regime_breakdown=regime_breakdown,
     )
+
+
+def run_portfolio_backtest(
+    datasets: list[tuple[str, pl.DataFrame, pl.DataFrame, str]],
+    spec: StrategySpec,
+    initial_capital: float = 10000.0,
+    red_folder_timestamps_ms: list[int] | None = None,
+) -> dict[str, Any]:
+    """Run synchronized multi-pair portfolio simulation under one unified equity curve."""
+    per_symbol: list[dict[str, Any]] = []
+    all_trades: list[SimulatedTrade] = []
+
+    for sym, ltf_df, htf_df, src in datasets:
+        if ltf_df.height < 30:
+            continue
+        rep = run_backtest(
+            ltf_df=ltf_df,
+            htf_df=htf_df,
+            spec=spec,
+            symbol=sym,
+            exchange_source=src,
+            initial_capital=initial_capital,
+            compute_monte_carlo=False,
+            red_folder_timestamps_ms=red_folder_timestamps_ms,
+        )
+        per_symbol.append(
+            {
+                "symbol": sym,
+                "trades": rep.total_trades,
+                "win_rate_pct": rep.win_rate_pct,
+                "expected_value_r": rep.expected_value_r,
+                "profit_factor": rep.profit_factor,
+                "total_return_pct": rep.total_return_pct,
+                "max_drawdown_pct": rep.max_drawdown_pct,
+                "ev_grade": rep.ev_grade,
+            }
+        )
+        all_trades.extend(rep.trades)
+
+    # Sort all trades chronologically by exit time and replay onto one shared portfolio capital pool
+    all_trades.sort(key=lambda t: t.exit_time_ms)
+    eq = float(initial_capital)
+    peak = eq
+    max_dd = 0.0
+    risk_frac = spec.risk_model.risk_per_trade_pct / 100.0
+    curve: list[dict[str, float | int]] = []
+
+    for idx, t in enumerate(all_trades, start=1):
+        pnl = eq * risk_frac * t.net_r
+        eq = max(1.0, eq + pnl)
+        if eq > peak:
+            peak = eq
+        dd = ((peak - eq) / peak) * 100.0
+        max_dd = max(max_dd, dd)
+        curve.append({"timestamp": t.exit_time_ms, "equity": round(eq, 2), "drawdown_pct": round(dd, 2), "trade_num": idx})
+
+    rs = [t.net_r for t in all_trades]
+    total_trades = len(rs)
+    ev_r = round(float(np.mean(rs)), 4) if rs else 0.0
+    win_rate = round(sum(1 for r in rs if r > 0) / total_trades * 100.0, 2) if total_trades else 0.0
+    gp = sum(r for r in rs if r > 0)
+    gl = abs(sum(r for r in rs if r < 0))
+    pf = round(gp / gl, 3) if gl > 1e-9 else (9.99 if gp > 0 else 0.0)
+    ret_pct = round(((eq - initial_capital) / initial_capital) * 100.0, 2)
+    grade = _grade_strategy(ev_r, pf, total_trades, max_dd, None)
+
+    return {
+        "strategy_name": spec.name,
+        "symbols": [p["symbol"] for p in per_symbol],
+        "initial_capital": round(initial_capital, 2),
+        "final_capital": round(eq, 2),
+        "total_return_pct": ret_pct,
+        "total_trades": total_trades,
+        "win_rate_pct": win_rate,
+        "expected_value_r": ev_r,
+        "profit_factor": pf,
+        "max_drawdown_pct": round(max_dd, 2),
+        "ev_grade": grade,
+        "per_symbol": per_symbol,
+        "equity_curve": curve,
+    }
+
+
+def _apply_sweep_param(spec: StrategySpec, param: str, val: float) -> StrategySpec:
+    s = copy.deepcopy(spec)
+    if param == "stop_loss_value":
+        s.risk_model.stop_loss_value = float(val)
+    elif param == "tp1_rr":
+        base = float(val)
+        s.risk_model.take_profit_rr = [round(base, 2), round(base * 1.65, 2), round(base * 2.35, 2)]
+    elif param == "cooldown_bars":
+        s.cooldown_bars = max(0, int(round(val)))
+    elif param == "ema_fast":
+        f_val = max(3, int(round(val)))
+        s_val = max(f_val + 4, int(round(f_val * 1.75)))
+        for cond in [*s.trend_filters, *s.entry_triggers]:
+            if "fast" in cond.params and cond.kind != "MACD_HISTOGRAM_BIAS":
+                cond.params["fast"] = f_val
+                cond.params["slow"] = s_val
+    return s
+
+
+def run_parameter_sweep(
+    ltf_df: pl.DataFrame,
+    htf_df: pl.DataFrame,
+    spec: StrategySpec,
+    symbol: str,
+    x_param: str,
+    x_values: list[float],
+    y_param: str,
+    y_values: list[float],
+    initial_capital: float = 10000.0,
+) -> dict[str, Any]:
+    """Run a 2D Parameter Sensitivity Grid to visually inspect robustness plateaus vs overfit spikes."""
+    cells: list[dict[str, Any]] = []
+    best_cell: dict[str, Any] | None = None
+
+    for yv in y_values[:6]:
+        for xv in x_values[:6]:
+            s1 = _apply_sweep_param(spec, x_param, xv)
+            s2 = _apply_sweep_param(s1, y_param, yv)
+            rep = run_backtest(
+                ltf_df=ltf_df,
+                htf_df=htf_df,
+                spec=s2,
+                symbol=symbol,
+                initial_capital=initial_capital,
+                compute_monte_carlo=False,
+            )
+            cell = {
+                "x": xv,
+                "y": yv,
+                "ev_r": rep.expected_value_r,
+                "profit_factor": rep.profit_factor,
+                "win_rate_pct": rep.win_rate_pct,
+                "total_trades": rep.total_trades,
+                "max_drawdown_pct": rep.max_drawdown_pct,
+                "ev_grade": rep.ev_grade,
+            }
+            cells.append(cell)
+            if best_cell is None or (cell["total_trades"] >= 5 and cell["ev_r"] > best_cell["ev_r"]):
+                best_cell = cell
+
+    positive_cells = sum(1 for c in cells if c["ev_r"] > 0 and c["total_trades"] >= 5)
+    plateau_ratio = round(positive_cells / max(len(cells), 1) * 100.0, 1)
+
+    return {
+        "symbol": symbol.upper(),
+        "x_param": x_param,
+        "x_values": x_values[:6],
+        "y_param": y_param,
+        "y_values": y_values[:6],
+        "plateau_positive_pct": plateau_ratio,
+        "best_cell": best_cell,
+        "cells": cells,
+    }

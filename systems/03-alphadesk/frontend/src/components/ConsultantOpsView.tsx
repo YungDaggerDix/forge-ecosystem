@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Brain, Cpu, HardDrive, PauseCircle, PlayCircle, Send, Wrench } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import type { ConsultantResponse, HealthSnapshot, MLModelStatus } from "@/lib/types";
@@ -17,31 +17,35 @@ interface ChatTurn {
 }
 
 const QUICK_PROMPTS = [
-  "Analyze BTCUSDT 30m 12/21 EMA alignment, 4H key levels, and 1% risk position size right now.",
+  "Analyze BTCUSDT 30m 12/21 EMA alignment, upcoming ForexFactory red-folder catalysts, and event-adjusted 1% risk size.",
   "Audit my latest backtest EV and warn me about any overfitting or regime vulnerability.",
   "Review my missed-trade execution leakage and tell me if discretionary skips are helping or hurting.",
-  "Explain how Purged K-Fold CV and Triple-Barrier labeling prevent crypto ML data leakage.",
+  "What upcoming macro news or crypto headlines could sweep intraday BTC stops over the next 24 hours?",
 ];
 
 export default function ConsultantOpsView({
   symbol,
   health,
   onRefreshHealth,
+  incomingPrompt,
+  onClearIncomingPrompt,
 }: {
   symbol: string;
   health: HealthSnapshot | null;
   onRefreshHealth: () => Promise<void>;
+  incomingPrompt?: string | null;
+  onClearIncomingPrompt?: () => void;
 }) {
   const [input, setInput] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       role: "assistant",
       content:
-        "AlphaDesk Dual-Brain Quant Consultant online.\nAsk about live 12/21 EMA & 4H key-level structure, backtest EV robustness, missed-trade execution leakage, or position sizing. Every figure is grounded via live deterministic quant tools — zero fabricated prices.",
+        "AlphaDesk v2 Dual-Brain Quant Consultant online.\nConnected to live exchange orderflow, ForexFactory Macro Calendar, Crypto/Fed RSS news wire, Backtest EV Lab, and your Missed-Trade Journal. Ask about any active/upcoming trade or breaking macro event.",
       meta: {
         provider: "tool_grounded_ready",
-        model: "alphadesk-rag",
-        tools: ["live_market", "backtest_inspector", "journal_leakage", "quant_kb_rag"],
+        model: "alphadesk-v2-rag",
+        tools: ["live_market", "forexfactory_macro", "crypto_rss_wire", "journal_leakage", "quant_kb_rag"],
         citations: [],
       },
     },
@@ -71,6 +75,7 @@ export default function ConsultantOpsView({
           symbol,
           timeframe: "30m",
           include_journal_context: true,
+          include_macro_news: true,
           history: nextHistory.slice(-6).map((t) => ({ role: t.role, content: t.content })),
         }),
       });
@@ -93,6 +98,15 @@ export default function ConsultantOpsView({
       setSending(false);
     }
   }
+
+  useEffect(() => {
+    if (incomingPrompt && !sending) {
+      const p = incomingPrompt;
+      onClearIncomingPrompt?.();
+      sendQuestion(p);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingPrompt]);
 
   async function handleTrainML() {
     setTraining(true);
@@ -136,7 +150,7 @@ export default function ConsultantOpsView({
         <div>
           <h1>Dual-Brain AI Crypto Consultant &amp; MeshGPU Hardware Ops</h1>
           <p>
-            Brain 1 (Purged-CV LightGBM trained on historical crypto regimes) + Brain 2 (Tool-augmented RAG Quant Consultant routed via System 4 MeshGPU to your RTX 5060 Ti 16 GB or free cloud fallback).
+            Brain 1 (Purged-CV LightGBM) + Brain 2 (ForexFactory Macro &amp; News-Aware Quant Consultant routed via System 4 MeshGPU to your RTX 5060 Ti 16 GB or free cloud fallback).
           </p>
         </div>
       </div>
@@ -144,14 +158,13 @@ export default function ConsultantOpsView({
       {error && <div className="alert-banner">{error}</div>}
 
       <div className="split-2col">
-        {/* Left: AI Crypto Consultant Chat */}
         <section className="panel">
           <div className="panel-header">
             <span className="panel-title">
-              <Brain size={14} className="text-cyan" /> Brain 2 — Tool-Grounded AI Quant Consultant ({symbol})
+              <Brain size={14} className="text-cyan" /> Brain 2 — News-Aware AI Quant Consultant ({symbol})
             </span>
             <span className="badge mono">
-              {health?.meshgpu.local_ollama_online ? `5060 Ti Ollama (${health.meshgpu.local_ollama_model})` : "Cloud/Deterministic Mode"}
+              {health?.meshgpu.local_ollama_online ? `5060 Ti Ollama (${health.meshgpu.local_ollama_model})` : "Cloud / Deterministic"}
             </span>
           </div>
 
@@ -207,7 +220,7 @@ export default function ConsultantOpsView({
             <input
               id="input-consultant-chat"
               className="input"
-              placeholder={`Ask about ${symbol} regime, 12/21 EMA continuation, EV, risk sizing, or missed-trade leakage...`}
+              placeholder={`Ask about ${symbol} regime, ForexFactory catalysts, news impact, EV, or entered trade risk...`}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={sending}
@@ -218,7 +231,6 @@ export default function ConsultantOpsView({
           </form>
         </section>
 
-        {/* Right: Brain 1 Quant ML Trainer + System 4 MeshGPU / NVMe Telemetry */}
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
           <section className="panel">
             <div className="panel-header">
@@ -231,7 +243,7 @@ export default function ConsultantOpsView({
             </div>
             <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               <p style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-                Trains a strictly causal 21-feature Triple-Barrier classifier using <strong>Purged K-Fold CV with a 24-bar embargo gap</strong> (zero temporal leakage). Scales from 90d cloud training here to multi-year multi-million-sample sweeps on your home Ryzen 7 9700X + RTX 5060 Ti 16 GB.
+                Trains a strictly causal 21-feature Triple-Barrier classifier using <strong>Purged K-Fold CV with a 24-bar embargo gap</strong> (zero temporal leakage). Scales seamlessly onto your home Ryzen 7 9700X + RTX 5060 Ti 16 GB.
               </p>
 
               {effectiveMl?.trained && (
@@ -278,7 +290,6 @@ export default function ConsultantOpsView({
             </div>
           </section>
 
-          {/* System 4 MeshGPU Core & 1TB NVMe Storage Guard */}
           {health && (
             <section className="panel">
               <div className="panel-header">
@@ -292,7 +303,7 @@ export default function ConsultantOpsView({
                   <div>
                     <div style={{ fontWeight: 600 }}>Home RTX 5060 Ti 16 GB Ollama Link</div>
                     <div className="text-muted mono" style={{ fontSize: "11px" }}>
-                      Model: {health.meshgpu.local_ollama_model} · Mode: {health.meshgpu.mode}
+                      Model: {health.meshgpu.local_ollama_model} · Ryzen 7 9700X · 32GB DDR5
                     </div>
                   </div>
                   <span className={`badge ${health.meshgpu.local_ollama_online ? "bull" : "amber"}`}>

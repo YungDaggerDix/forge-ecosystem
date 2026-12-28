@@ -30,7 +30,7 @@ export default function MarketChart({
   trades = [],
   showEmas = true,
   showLevels = true,
-  height = 430,
+  height = 460,
 }: MarketChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -42,39 +42,38 @@ export default function MarketChart({
       width: el.clientWidth,
       height,
       layout: {
-        background: { type: ColorType.Solid, color: "#0c1117" },
-        textColor: "#93a3b8",
+        background: { type: ColorType.Solid, color: "#040609" },
+        textColor: "#8a96a8",
         fontFamily: "var(--font-mono), monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "rgba(34, 47, 64, 0.45)" },
-        horzLines: { color: "rgba(34, 47, 64, 0.45)" },
+        vertLines: { color: "rgba(212, 224, 240, 0.05)" },
+        horzLines: { color: "rgba(212, 224, 240, 0.05)" },
       },
       rightPriceScale: {
-        borderColor: "#222f40",
+        borderColor: "rgba(212, 224, 240, 0.14)",
       },
       timeScale: {
-        borderColor: "#222f40",
+        borderColor: "rgba(212, 224, 240, 0.14)",
         timeVisible: true,
         secondsVisible: false,
       },
       crosshair: {
-        vertLine: { color: "rgba(56, 189, 248, 0.45)", labelBackgroundColor: "#151d28" },
-        horzLine: { color: "rgba(56, 189, 248, 0.45)", labelBackgroundColor: "#151d28" },
+        vertLine: { color: "rgba(220, 230, 245, 0.38)", labelBackgroundColor: "#0c1017" },
+        horzLine: { color: "rgba(220, 230, 245, 0.38)", labelBackgroundColor: "#0c1017" },
       },
     });
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#22c58b",
-      downColor: "#ef4f5e",
-      borderUpColor: "#22c58b",
-      borderDownColor: "#ef4f5e",
-      wickUpColor: "#22c58b",
-      wickDownColor: "#ef4f5e",
+      upColor: "#2dd49b",
+      downColor: "#e54d5d",
+      borderUpColor: "#2dd49b",
+      borderDownColor: "#e54d5d",
+      wickUpColor: "#2dd49b",
+      wickDownColor: "#e54d5d",
     });
 
-    // Ensure strictly ascending unique timestamps
     const seen = new Set<number>();
     const clean = candles.filter((c) => {
       if (seen.has(c.time)) return false;
@@ -97,44 +96,34 @@ export default function MarketChart({
       priceScaleId: "",
     });
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.84, bottom: 0 },
+      scaleMargins: { top: 0.85, bottom: 0 },
     });
     volumeSeries.setData(
       clean.map((c) => ({
         time: c.time as UTCTimestamp,
         value: c.volume,
-        color: c.close >= c.open ? "rgba(34, 197, 139, 0.22)" : "rgba(239, 79, 94, 0.22)",
+        color: c.close >= c.open ? "rgba(45, 212, 155, 0.18)" : "rgba(229, 77, 93, 0.18)",
       }))
     );
 
     if (showEmas) {
       const ema12Series = chart.addSeries(LineSeries, {
-        color: "#38bdf8",
+        color: "#e2ebf6",
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
         title: "EMA 12",
       });
-      ema12Series.setData(
-        clean.map((c) => ({
-          time: c.time as UTCTimestamp,
-          value: c.ema12,
-        }))
-      );
+      ema12Series.setData(clean.map((c) => ({ time: c.time as UTCTimestamp, value: c.ema12 })));
 
       const ema21Series = chart.addSeries(LineSeries, {
-        color: "#e5b84b",
+        color: "#dbb352",
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
         title: "EMA 21",
       });
-      ema21Series.setData(
-        clean.map((c) => ({
-          time: c.time as UTCTimestamp,
-          value: c.ema21,
-        }))
-      );
+      ema21Series.setData(clean.map((c) => ({ time: c.time as UTCTimestamp, value: c.ema21 })));
     }
 
     if (showLevels && keyLevels.length > 0) {
@@ -142,7 +131,7 @@ export default function MarketChart({
         const isRes = lvl.level_type === "RESISTANCE";
         candleSeries.createPriceLine({
           price: lvl.price,
-          color: isRes ? "rgba(239, 79, 94, 0.72)" : "rgba(34, 197, 139, 0.72)",
+          color: isRes ? "rgba(229, 77, 93, 0.72)" : "rgba(45, 212, 155, 0.72)",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
@@ -161,25 +150,21 @@ export default function MarketChart({
           markers.push({
             time: entryS as UTCTimestamp,
             position: t.direction === "LONG" ? "belowBar" : "aboveBar",
-            color: t.direction === "LONG" ? "#22c58b" : "#ef4f5e",
+            color: t.direction === "LONG" ? "#2dd49b" : "#e54d5d",
             shape: t.direction === "LONG" ? "arrowUp" : "arrowDown",
             text: `${t.direction === "LONG" ? "L" : "S"} #${t.trade_index}`,
           });
         }
       }
       markers.sort((a, b) => Number(a.time) - Number(b.time));
-      if (markers.length > 0) {
-        createSeriesMarkers(candleSeries, markers);
-      }
+      if (markers.length > 0) createSeriesMarkers(candleSeries, markers);
     }
 
     chart.timeScale().fitContent();
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        if (entry.contentRect.width > 0) {
-          chart.applyOptions({ width: entry.contentRect.width });
-        }
+        if (entry.contentRect.width > 0) chart.applyOptions({ width: entry.contentRect.width });
       }
     });
     ro.observe(el);

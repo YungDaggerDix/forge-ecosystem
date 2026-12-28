@@ -1,10 +1,43 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Play, Sparkles, ShieldCheck } from "lucide-react";
+import { Grid3X3, Layers, Play, Plus, ShieldCheck, Sliders, Sparkles, Trash2 } from "lucide-react";
 import EquityChart from "@/components/EquityChart";
 import { apiFetch, fmtPct, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
-import type { BacktestReport, StrategySpec } from "@/lib/types";
+import type {
+  BacktestReport,
+  Direction,
+  IndicatorCondition,
+  ParameterSweepReport,
+  PortfolioBacktestReport,
+  StrategySpec,
+  Timeframe,
+} from "@/lib/types";
+
+const CONDITION_CATALOG: { kind: string; label: string; defaultParams: Record<string, number | string> }[] = [
+  { kind: "PRICE_ABOVE_EMA_STACK", label: "Price > EMA Stack", defaultParams: { fast: 12, slow: 21 } },
+  { kind: "PRICE_BELOW_EMA_STACK", label: "Price < EMA Stack", defaultParams: { fast: 12, slow: 21 } },
+  { kind: "EMA_FAST_ABOVE_SLOW", label: "Fast EMA > Slow EMA", defaultParams: { fast: 12, slow: 21 } },
+  { kind: "EMA_FAST_BELOW_SLOW", label: "Fast EMA < Slow EMA", defaultParams: { fast: 12, slow: 21 } },
+  { kind: "HTF_CLOSE_ABOVE_KEY_LEVEL", label: "HTF Close > Key Resistance", defaultParams: { lookback: 20 } },
+  { kind: "HTF_CLOSE_BELOW_KEY_LEVEL", label: "HTF Close < Key Support", defaultParams: { lookback: 20 } },
+  { kind: "PRICE_VS_VWAP", label: "Price vs Daily UTC VWAP", defaultParams: { side: "ABOVE" } },
+  { kind: "ADX_TREND_STRENGTH", label: "ADX Trend Strength >=", defaultParams: { period: 14, min_adx: 20 } },
+  { kind: "SUPERTREND_ALIGNED", label: "Supertrend Aligned", defaultParams: { period: 10, multiplier: 3.0 } },
+  { kind: "LIQUIDITY_SWEEP_RECLAIM", label: "Liquidity Sweep & Reclaim", defaultParams: { lookback: 20 } },
+  { kind: "FVG_IMBALANCE_FILL", label: "Fair Value Gap (FVG) Retest", defaultParams: { max_age_bars: 24 } },
+  { kind: "BOLLINGER_SQUEEZE_BREAKOUT", label: "Bollinger Squeeze Breakout", defaultParams: { period: 20, max_bandwidth_pct: 6.0 } },
+  { kind: "MACD_HISTOGRAM_BIAS", label: "MACD Histogram Momentum", defaultParams: { fast: 12, slow: 26, signal: 9 } },
+  { kind: "RSI_RANGE", label: "RSI Bounded Zone", defaultParams: { min: 45, max: 72 } },
+  { kind: "PULLBACK_TO_EMA", label: "Pullback to Fast EMA", defaultParams: { fast: 12, slow: 21 } },
+  { kind: "CONTINUATION_BREAKOUT", label: "LTF Continuation Breakout", defaultParams: { lookback: 6 } },
+  { kind: "VOLUME_SPIKE", label: "Volume Spike Multiplier", defaultParams: { multiplier: 1.35 } },
+  { kind: "ATR_VOLATILITY_BAND", label: "ATR Volatility % Band", defaultParams: { min_atr_pct: 0.25, max_atr_pct: 2.2 } },
+  { kind: "SESSION_UTC_WINDOW", label: "UTC Session Window (Hours)", defaultParams: { start_hour: 7, end_hour: 21 } },
+  { kind: "AVOID_RED_FOLDER_NEWS", label: "ForexFactory Red-Folder Blackout", defaultParams: { buffer_minutes: 60 } },
+];
+
+type RunMode = "SINGLE" | "PORTFOLIO" | "SWEEP";
 
 export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: string }) {
   const [presets, setPresets] = useState<StrategySpec[]>([]);
@@ -15,12 +48,30 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
   const [compilerNotes, setCompilerNotes] = useState<string[]>([]);
   const [compilerUsed, setCompilerUsed] = useState<string>("");
 
+  const [runMode, setRunMode] = useState<RunMode>("SINGLE");
   const [symbol, setSymbol] = useState(defaultSymbol || "BTCUSDT");
+  const [portfolioSymbols, setPortfolioSymbols] = useState("BTCUSDT, ETHUSDT, SOLUSDT");
   const [days, setDays] = useState(90);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [capital, setCapital] = useState(10000);
+
+  // Visual Rule Adder
+  const [newFilterKind, setNewFilterKind] = useState("PRICE_VS_VWAP");
+  const [newTriggerKind, setNewTriggerKind] = useState("LIQUIDITY_SWEEP_RECLAIM");
+
+  // 2D Parameter Sweep config
+  const [xParam, setXParam] = useState<"stop_loss_value" | "ema_fast" | "tp1_rr" | "cooldown_bars">("stop_loss_value");
+  const [yParam, setYParam] = useState<"stop_loss_value" | "ema_fast" | "tp1_rr" | "cooldown_bars">("tp1_rr");
+  const [xValuesStr, setXValuesStr] = useState("1.0, 1.5, 2.0, 2.5");
+  const [yValuesStr, setYValuesStr] = useState("1.2, 1.5, 2.0, 2.5");
+
   const [compiling, setCompiling] = useState(false);
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<BacktestReport | null>(null);
+  const [portfolioReport, setPortfolioReport] = useState<PortfolioBacktestReport | null>(null);
+  const [sweepReport, setSweepReport] = useState<ParameterSweepReport | null>(null);
+  const [showRawAst, setShowRawAst] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,25 +108,104 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
     }
   }
 
-  async function handleRunBacktest() {
+  function addCondition(target: "trend_filters" | "entry_triggers", kind: string) {
+    if (!activeSpec) return;
+    const def = CONDITION_CATALOG.find((c) => c.kind === kind);
+    const cond: IndicatorCondition = {
+      kind,
+      timeframe: kind.startsWith("HTF_") ? activeSpec.htf_timeframe : activeSpec.execution_timeframe,
+      params: { ...(def?.defaultParams || {}) },
+    };
+    setActiveSpec({
+      ...activeSpec,
+      [target]: [...activeSpec[target], cond],
+    });
+  }
+
+  function removeCondition(target: "trend_filters" | "entry_triggers", idx: number) {
+    if (!activeSpec) return;
+    setActiveSpec({
+      ...activeSpec,
+      [target]: activeSpec[target].filter((_, i) => i !== idx),
+    });
+  }
+
+  function updateConditionParam(
+    target: "trend_filters" | "entry_triggers",
+    idx: number,
+    paramKey: string,
+    rawVal: string
+  ) {
+    if (!activeSpec) return;
+    const list = activeSpec[target].map((c, i) => {
+      if (i !== idx) return c;
+      const numVal = Number(rawVal);
+      return {
+        ...c,
+        params: {
+          ...c.params,
+          [paramKey]: rawVal !== "" && !Number.isNaN(numVal) && paramKey !== "side" ? numVal : rawVal,
+        },
+      };
+    });
+    setActiveSpec({ ...activeSpec, [target]: list });
+  }
+
+  async function handleRun() {
     if (!activeSpec) return;
     setRunning(true);
     setError(null);
     try {
-      const res = await apiFetch<BacktestReport>("/api/backtest/run", {
-        method: "POST",
-        body: JSON.stringify({
-          strategy: activeSpec,
-          symbol,
-          days,
-          initial_capital: capital,
-          run_monte_carlo: true,
-          monte_carlo_runs: 500,
-        }),
-      });
-      setReport(res);
+      if (runMode === "SINGLE") {
+        const res = await apiFetch<BacktestReport>("/api/backtest/run", {
+          method: "POST",
+          body: JSON.stringify({
+            strategy: activeSpec,
+            symbol,
+            days,
+            start_date: startDate || null,
+            end_date: endDate || null,
+            initial_capital: capital,
+            run_monte_carlo: true,
+            monte_carlo_runs: 500,
+          }),
+        });
+        setReport(res);
+      } else if (runMode === "PORTFOLIO") {
+        const syms = portfolioSymbols
+          .split(",")
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean);
+        const res = await apiFetch<PortfolioBacktestReport>("/api/backtest/portfolio", {
+          method: "POST",
+          body: JSON.stringify({
+            strategy: activeSpec,
+            symbols: syms.length ? syms : ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+            days,
+            initial_capital: capital,
+          }),
+        });
+        setPortfolioReport(res);
+      } else {
+        const xVals = xValuesStr.split(",").map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+        const yVals = yValuesStr.split(",").map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+        const res = await apiFetch<ParameterSweepReport>("/api/backtest/sweep", {
+          method: "POST",
+          body: JSON.stringify({
+            strategy: activeSpec,
+            symbol,
+            days,
+            initial_capital: capital,
+            x_param: xParam,
+            x_values: xVals.length ? xVals : [1.0, 1.5, 2.0, 2.5],
+            y_param: yParam,
+            y_values: yVals.length ? yVals : [1.2, 1.5, 2.0, 2.5],
+          }),
+        });
+        setSweepReport(res);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Backtest failed");
+      setError(err instanceof Error ? err.message : "Simulation failed");
     } finally {
       setRunning(false);
     }
@@ -87,34 +217,47 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
     <>
       <div className="page-header">
         <div>
-          <h1>Strategy Compiler &amp; Anti-Lookahead Backtest Lab</h1>
+          <h1>Advanced Strategy Composer &amp; Anti-Lookahead Backtest Workbench</h1>
           <p>
-            Translate natural-language trading systems into auditable causal AST rules and evaluate Expected Value (EV), Walk-Forward Out-of-Sample stability, and Monte Carlo drawdowns.
+            Compose institutional AND/OR multi-timeframe rules (EMA, VWAP, ADX, Supertrend, Liquidity Sweeps, FVG, Sessions, Red-Folder News Blackout), configure limit/trailing execution, and stress-test via Single-Pair, Multi-Pair Portfolio, or 2D Sensitivity Heatmaps.
           </p>
         </div>
-        <span className="badge bull">
-          <ShieldCheck size={12} /> Strict Zero-Lookahead HTF Close Alignment
-        </span>
+        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+          <div className="seg-group">
+            <button id="mode-single" className={`seg-btn ${runMode === "SINGLE" ? "active" : ""}`} onClick={() => setRunMode("SINGLE")}>
+              Single Pair
+            </button>
+            <button id="mode-portfolio" className={`seg-btn ${runMode === "PORTFOLIO" ? "active" : ""}`} onClick={() => setRunMode("PORTFOLIO")}>
+              <Layers size={11} style={{ verticalAlign: "middle" }} /> Portfolio
+            </button>
+            <button id="mode-sweep" className={`seg-btn ${runMode === "SWEEP" ? "active" : ""}`} onClick={() => setRunMode("SWEEP")}>
+              <Grid3X3 size={11} style={{ verticalAlign: "middle" }} /> 2D Heatmap
+            </button>
+          </div>
+          <span className="badge bull">
+            <ShieldCheck size={12} /> Zero-Lookahead Verified
+          </span>
+        </div>
       </div>
 
       {error && <div className="alert-banner">{error}</div>}
 
+      {/* Top Row: Natural Language Compiler + Visual AND/OR Multi-Criteria Builder */}
       <div className="split-2col">
-        {/* Left: NL Compiler + Presets */}
         <section className="panel">
           <div className="panel-header">
-            <span className="panel-title">1. Natural-Language Strategy Specification</span>
+            <span className="panel-title">1. Natural-Language Compiler &amp; Institutional Presets</span>
             <select
               id="select-strategy-preset"
               className="select"
-              style={{ width: "auto", maxWidth: "280px", padding: "4px 8px", fontSize: "11.5px" }}
+              style={{ width: "auto", maxWidth: "290px", padding: "4px 8px", fontSize: "11px" }}
               value={activeSpec?.strategy_id || ""}
               onChange={(e) => {
                 const found = presets.find((p) => p.strategy_id === e.target.value);
                 if (found) {
                   setActiveSpec(found);
                   if (found.natural_language_prompt) setPrompt(found.natural_language_prompt);
-                  setCompilerNotes(["Loaded audited built-in strategy preset."]);
+                  setCompilerNotes(["Loaded audited institutional strategy preset."]);
                 }
               }}
             >
@@ -131,122 +274,582 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
               className="textarea"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe your trading system: e.g. Price trending above 12/21 EMA with a 4H close above key level for continuation on 30m BTCUSDT..."
+              placeholder="e.g. Long on 30m liquidity sweep or FVG fill above daily VWAP during London/NY session avoiding red folder news with ATR trailing stop..."
             />
             <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
               <button id="btn-compile-strategy" className="btn" onClick={handleCompile} disabled={compiling}>
-                <Sparkles size={13} /> {compiling ? "Compiling AST..." : "Compile to Deterministic AST"}
+                <Sparkles size={13} /> {compiling ? "Compiling AST..." : "Compile Natural Language → AST"}
               </button>
-              {compilerUsed && <span className="badge mono">Compiler: {compilerUsed}</span>}
+              {compilerUsed && <span className="badge mono">{compilerUsed}</span>}
+              <button className="btn btn-sm" onClick={() => setShowRawAst((v) => !v)}>
+                {showRawAst ? "Hide JSON AST" : "Inspect JSON AST"}
+              </button>
             </div>
             {compilerNotes.length > 0 && (
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: "3px" }}>
+              <div style={{ fontSize: "11.5px", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: "2px" }}>
                 {compilerNotes.map((n, i) => (
                   <div key={i}>• {n}</div>
                 ))}
               </div>
             )}
+            {showRawAst && activeSpec && <pre className="code-block">{JSON.stringify(activeSpec, null, 2)}</pre>}
 
-            {/* Simulation Parameters */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
-                gap: "8px",
-                paddingTop: "8px",
-                borderTop: "1px solid var(--border-subtle)",
-              }}
-            >
-              <div className="field-group">
-                <label className="field-label" htmlFor="bt-symbol">Pair</label>
-                <input
-                  id="bt-symbol"
-                  className="input mono"
-                  value={symbol}
-                  onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="bt-days">History Window</label>
-                <select
-                  id="bt-days"
-                  className="select mono"
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
-                >
-                  <option value={30}>30 Days</option>
-                  <option value={60}>60 Days</option>
-                  <option value={90}>90 Days</option>
-                  <option value={180}>180 Days</option>
-                  <option value={365}>365 Days (1 Yr)</option>
-                </select>
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="bt-capital">Account Capital ($)</label>
-                <input
-                  id="bt-capital"
-                  type="number"
-                  className="input mono"
-                  value={capital}
-                  onChange={(e) => setCapital(Number(e.target.value))}
-                />
-              </div>
-            </div>
+            {/* Visual Multi-Condition AND/OR Rule Composer */}
+            {activeSpec && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px", paddingTop: "10px", borderTop: "1px solid var(--border-subtle)" }}>
+                {/* Trend / Regime Filters */}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px", flexWrap: "wrap", gap: "6px" }}>
+                    <span className="field-label">Regime &amp; Trend Filters ({activeSpec.trend_filters.length})</span>
+                    <div style={{ display: "flex", gap: "5px", alignItems: "center" }}>
+                      <select
+                        className="select mono"
+                        style={{ width: "auto", padding: "3px 6px", fontSize: "11px" }}
+                        value={activeSpec.filter_logic}
+                        onChange={(e) => setActiveSpec({ ...activeSpec, filter_logic: e.target.value as "AND" | "OR" })}
+                      >
+                        <option value="AND">Logic: ALL (AND)</option>
+                        <option value="OR">Logic: ANY (OR)</option>
+                      </select>
+                      <select
+                        className="select"
+                        style={{ width: "auto", maxWidth: "185px", padding: "3px 6px", fontSize: "11px" }}
+                        value={newFilterKind}
+                        onChange={(e) => setNewFilterKind(e.target.value)}
+                      >
+                        {CONDITION_CATALOG.map((c) => (
+                          <option key={c.kind} value={c.kind}>{c.label}</option>
+                        ))}
+                      </select>
+                      <button id="btn-add-filter" className="btn btn-sm" type="button" onClick={() => addCondition("trend_filters", newFilterKind)}>
+                        <Plus size={11} /> Filter
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                    {activeSpec.trend_filters.map((cond, idx) => (
+                      <div key={idx} className="hw-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", padding: "7px 10px" }}>
+                        <span className="badge cyan mono">{cond.kind}</span>
+                        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                          {Object.entries(cond.params).map(([pk, pv]) => (
+                            <label key={pk} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px" }}>
+                              <span className="text-muted">{pk}:</span>
+                              <input
+                                className="input mono"
+                                style={{ width: "62px", padding: "2px 5px", fontSize: "11px" }}
+                                value={String(pv)}
+                                onChange={(e) => updateConditionParam("trend_filters", idx, pk, e.target.value)}
+                              />
+                            </label>
+                          ))}
+                          <button className="btn btn-sm btn-bear" type="button" onClick={() => removeCondition("trend_filters", idx)}>
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
-            <button
-              id="btn-run-backtest"
-              className="btn btn-primary"
-              onClick={handleRunBacktest}
-              disabled={running || !activeSpec}
-              style={{ width: "100%", padding: "10px" }}
-            >
-              <Play size={14} /> {running ? "Simulating Causal Bars & Monte Carlo..." : "Run Anti-Lookahead Backtest"}
-            </button>
+                {/* Entry Triggers */}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px", flexWrap: "wrap", gap: "6px" }}>
+                    <span className="field-label">Entry Activation Triggers ({activeSpec.entry_triggers.length})</span>
+                    <div style={{ display: "flex", gap: "5px", alignItems: "center" }}>
+                      <select
+                        className="select mono"
+                        style={{ width: "auto", padding: "3px 6px", fontSize: "11px" }}
+                        value={activeSpec.trigger_logic}
+                        onChange={(e) => setActiveSpec({ ...activeSpec, trigger_logic: e.target.value as "AND" | "OR" })}
+                      >
+                        <option value="AND">Logic: ALL (AND)</option>
+                        <option value="OR">Logic: ANY (OR)</option>
+                      </select>
+                      <select
+                        className="select"
+                        style={{ width: "auto", maxWidth: "185px", padding: "3px 6px", fontSize: "11px" }}
+                        value={newTriggerKind}
+                        onChange={(e) => setNewTriggerKind(e.target.value)}
+                      >
+                        {CONDITION_CATALOG.map((c) => (
+                          <option key={c.kind} value={c.kind}>{c.label}</option>
+                        ))}
+                      </select>
+                      <button id="btn-add-trigger" className="btn btn-sm" type="button" onClick={() => addCondition("entry_triggers", newTriggerKind)}>
+                        <Plus size={11} /> Trigger
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                    {activeSpec.entry_triggers.map((cond, idx) => (
+                      <div key={idx} className="hw-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", padding: "7px 10px" }}>
+                        <span className="badge amber mono">{cond.kind}</span>
+                        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                          {Object.entries(cond.params).map(([pk, pv]) => (
+                            <label key={pk} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px" }}>
+                              <span className="text-muted">{pk}:</span>
+                              <input
+                                className="input mono"
+                                style={{ width: "62px", padding: "2px 5px", fontSize: "11px" }}
+                                value={String(pv)}
+                                onChange={(e) => updateConditionParam("entry_triggers", idx, pk, e.target.value)}
+                              />
+                            </label>
+                          ))}
+                          <button className="btn btn-sm btn-bear" type="button" onClick={() => removeCondition("entry_triggers", idx)}>
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
-        {/* Right: Compiled Deterministic AST Inspector */}
+        {/* Right: Advanced Execution, Risk, Trailing Stop & Friction Criteria Panel */}
         <section className="panel">
           <div className="panel-header">
-            <span className="panel-title">2. Auditable Strategy AST (Verified Rules)</span>
+            <span className="panel-title">
+              <Sliders size={13} /> 2. Execution, Risk, Trailing &amp; Simulation Criteria
+            </span>
             {activeSpec && (
               <span className={`badge mono ${activeSpec.direction === "LONG" ? "bull" : "bear"}`}>
-                {activeSpec.direction} · {activeSpec.execution_timeframe} / {activeSpec.htf_timeframe}
+                {activeSpec.direction} · {activeSpec.execution_timeframe}/{activeSpec.htf_timeframe}
               </span>
             )}
           </div>
-          <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            {activeSpec ? (
-              <>
-                <div style={{ fontWeight: 600 }}>{activeSpec.name}</div>
-                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                  {activeSpec.trend_filters.map((c, idx) => (
-                    <span key={`tf-${idx}`} className="badge cyan mono">
-                      FILTER: {c.kind} ({c.timeframe})
-                    </span>
-                  ))}
-                  {activeSpec.entry_triggers.map((c, idx) => (
-                    <span key={`tr-${idx}`} className="badge amber mono">
-                      TRIGGER: {c.kind} ({c.timeframe})
-                    </span>
-                  ))}
+
+          {activeSpec && (
+            <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: "11px" }}>
+              {/* Core Market & Timeframe Settings */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(115px, 1fr))", gap: "8px" }}>
+                <div className="field-group">
+                  <label className="field-label">Direction</label>
+                  <select
+                    className="select mono"
+                    value={activeSpec.direction}
+                    onChange={(e) => setActiveSpec({ ...activeSpec, direction: e.target.value as Direction })}
+                  >
+                    <option value="LONG">LONG</option>
+                    <option value="SHORT">SHORT</option>
+                  </select>
                 </div>
-                <div className="mono" style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-                  SL: {activeSpec.risk_model.stop_loss_type} ({activeSpec.risk_model.stop_loss_value}) · TPs:{" "}
-                  {activeSpec.risk_model.take_profit_rr.map((r) => `${r}R`).join(" / ")} · BE @{" "}
-                  {activeSpec.risk_model.move_sl_to_be_at_r ?? "Off"}R · Risk {activeSpec.risk_model.risk_per_trade_pct}%
+                <div className="field-group">
+                  <label className="field-label">Exec TF</label>
+                  <select
+                    className="select mono"
+                    value={activeSpec.execution_timeframe}
+                    onChange={(e) => setActiveSpec({ ...activeSpec, execution_timeframe: e.target.value as Timeframe })}
+                  >
+                    {(["5m", "15m", "30m", "1h", "4h"] as Timeframe[]).map((tf) => (
+                      <option key={tf} value={tf}>{tf}</option>
+                    ))}
+                  </select>
                 </div>
-                <pre className="code-block">{JSON.stringify(activeSpec, null, 2)}</pre>
-              </>
-            ) : (
-              <div className="text-muted">Compile or choose a strategy preset to inspect its deterministic AST.</div>
-            )}
-          </div>
+                <div className="field-group">
+                  <label className="field-label">HTF Context</label>
+                  <select
+                    className="select mono"
+                    value={activeSpec.htf_timeframe}
+                    onChange={(e) => setActiveSpec({ ...activeSpec, htf_timeframe: e.target.value as Timeframe })}
+                  >
+                    {(["1h", "4h", "1d"] as Timeframe[]).map((tf) => (
+                      <option key={tf} value={tf}>{tf}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label className="field-label">Order Execution</label>
+                  <select
+                    id="select-entry-order"
+                    className="select mono"
+                    value={activeSpec.entry_order_type}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        entry_order_type: e.target.value as StrategySpec["entry_order_type"],
+                      })
+                    }
+                  >
+                    <option value="MARKET_NEXT_OPEN">Market Next Open</option>
+                    <option value="LIMIT_PULLBACK_EMA">Limit Pullback EMA</option>
+                    <option value="LIMIT_ATR_OFFSET">Limit ATR Offset</option>
+                    <option value="STOP_BREAKOUT">Stop Breakout</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Stop Loss, Trailing Stop & Circuit Breaker */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(115px, 1fr))", gap: "8px" }}>
+                <div className="field-group">
+                  <label className="field-label">Stop Loss Type</label>
+                  <select
+                    className="select mono"
+                    value={activeSpec.risk_model.stop_loss_type}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        risk_model: {
+                          ...activeSpec.risk_model,
+                          stop_loss_type: e.target.value as StrategySpec["risk_model"]["stop_loss_type"],
+                        },
+                      })
+                    }
+                  >
+                    <option value="SWING_STRUCTURE">Swing Structure</option>
+                    <option value="ATR_MULTIPLE">ATR Multiple</option>
+                    <option value="EMA_INVALIDATION">EMA Invalidation</option>
+                    <option value="FIXED_PCT">Fixed %</option>
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label className="field-label">SL Value / Mult</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    className="input mono"
+                    value={activeSpec.risk_model.stop_loss_value}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        risk_model: { ...activeSpec.risk_model, stop_loss_value: Number(e.target.value) || 1.5 },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label">Trailing Stop</label>
+                  <select
+                    id="select-trailing-stop"
+                    className="select mono"
+                    value={activeSpec.risk_model.trailing_stop_mode}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        risk_model: {
+                          ...activeSpec.risk_model,
+                          trailing_stop_mode: e.target.value as StrategySpec["risk_model"]["trailing_stop_mode"],
+                        },
+                      })
+                    }
+                  >
+                    <option value="NONE">None (Fixed/BE)</option>
+                    <option value="ATR_TRAIL">ATR Trail</option>
+                    <option value="EMA_TRAIL">Fast EMA Trail</option>
+                    <option value="SWING_TRAIL">5-Bar Swing Trail</option>
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label className="field-label">Daily Loss Cap (R)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    placeholder="Off"
+                    className="input mono"
+                    value={activeSpec.risk_model.daily_max_loss_r ?? ""}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        risk_model: {
+                          ...activeSpec.risk_model,
+                          daily_max_loss_r: e.target.value === "" ? null : Number(e.target.value),
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              {/* Sizing, TP Ladder & Realistic Exchange Friction */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(105px, 1fr))", gap: "8px" }}>
+                <div className="field-group">
+                  <label className="field-label">Risk / Trade (%)</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    className="input mono"
+                    value={activeSpec.risk_model.risk_per_trade_pct}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        risk_model: { ...activeSpec.risk_model, risk_per_trade_pct: Number(e.target.value) || 1.0 },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label">TP1 / TP2 / TP3 (R)</label>
+                  <input
+                    className="input mono"
+                    value={activeSpec.risk_model.take_profit_rr.join(", ")}
+                    onChange={(e) => {
+                      const arr = e.target.value.split(",").map((v) => Number(v.trim())).filter((n) => n > 0);
+                      if (arr.length >= 1) {
+                        const w = arr.map((_, i) => Number((1 / arr.length).toFixed(2)));
+                        w[w.length - 1] = Number((1 - w.slice(0, -1).reduce((a, b) => a + b, 0)).toFixed(2));
+                        setActiveSpec({
+                          ...activeSpec,
+                          risk_model: { ...activeSpec.risk_model, take_profit_rr: arr, tp_weights: w },
+                        });
+                      }
+                    }}
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label">Taker Fee (bps)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="input mono"
+                    value={activeSpec.friction.taker_fee_bps}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        friction: { ...activeSpec.friction, taker_fee_bps: Number(e.target.value) || 0 },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label">Slippage (bps)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="input mono"
+                    value={activeSpec.friction.slippage_bps}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        friction: { ...activeSpec.friction, slippage_bps: Number(e.target.value) || 0 },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              {/* Mode-Specific Simulation Inputs */}
+              <div style={{ paddingTop: "8px", borderTop: "1px solid var(--border-subtle)", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: "8px" }}>
+                {runMode === "PORTFOLIO" ? (
+                  <div className="field-group" style={{ gridColumn: "span 2" }}>
+                    <label className="field-label">Portfolio Pairs (CSV)</label>
+                    <input className="input mono" value={portfolioSymbols} onChange={(e) => setPortfolioSymbols(e.target.value)} />
+                  </div>
+                ) : (
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="bt-symbol">Pair</label>
+                    <input id="bt-symbol" className="input mono" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <label className="field-label" htmlFor="bt-days">Window</label>
+                  <select id="bt-days" className="select mono" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                    <option value={30}>30 Days</option>
+                    <option value={60}>60 Days</option>
+                    <option value={90}>90 Days</option>
+                    <option value={180}>180 Days</option>
+                    <option value={365}>365 Days</option>
+                  </select>
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label" htmlFor="bt-capital">Capital ($)</label>
+                  <input id="bt-capital" type="number" className="input mono" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
+                </div>
+
+                {runMode === "SINGLE" && (
+                  <>
+                    <div className="field-group">
+                      <label className="field-label">Start Date (Opt)</label>
+                      <input type="date" className="input mono" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label">End Date (Opt)</label>
+                      <input type="date" className="input mono" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {runMode === "SWEEP" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div className="field-group">
+                    <label className="field-label">X Axis Parameter &amp; Values</label>
+                    <select className="select mono" value={xParam} onChange={(e) => setXParam(e.target.value as typeof xParam)}>
+                      <option value="stop_loss_value">Stop Loss Mult</option>
+                      <option value="tp1_rr">TP1 R:R</option>
+                      <option value="ema_fast">EMA Fast Span</option>
+                      <option value="cooldown_bars">Cooldown Bars</option>
+                    </select>
+                    <input className="input mono" value={xValuesStr} onChange={(e) => setXValuesStr(e.target.value)} />
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label">Y Axis Parameter &amp; Values</label>
+                    <select className="select mono" value={yParam} onChange={(e) => setYParam(e.target.value as typeof yParam)}>
+                      <option value="tp1_rr">TP1 R:R</option>
+                      <option value="stop_loss_value">Stop Loss Mult</option>
+                      <option value="ema_fast">EMA Fast Span</option>
+                      <option value="cooldown_bars">Cooldown Bars</option>
+                    </select>
+                    <input className="input mono" value={yValuesStr} onChange={(e) => setYValuesStr(e.target.value)} />
+                  </div>
+                </div>
+              )}
+
+              <button id="btn-run-backtest" className="btn btn-primary" onClick={handleRun} disabled={running} style={{ width: "100%", padding: "10px" }}>
+                <Play size={14} />{" "}
+                {running
+                  ? "Executing Causal Simulation..."
+                  : runMode === "SINGLE"
+                  ? "Run Anti-Lookahead Backtest"
+                  : runMode === "PORTFOLIO"
+                  ? "Run Synchronized Multi-Pair Portfolio Backtest"
+                  : "Run 2D Parameter Sensitivity Heatmap"}
+              </button>
+            </div>
+          )}
         </section>
       </div>
 
-      {/* Backtest Report Output */}
-      {report && (
+      {/* Mode 2 Output: Portfolio Backtest Report */}
+      {runMode === "PORTFOLIO" && portfolioReport && (
+        <section className="panel">
+          <div className="panel-header">
+            <span className="panel-title">Synchronized Portfolio Report ({portfolioReport.symbols.join(" + ")})</span>
+            <span className={`badge ${gradeClass(portfolioReport.ev_grade) === "good" ? "bull" : "bear"}`}>
+              GRADE {portfolioReport.ev_grade}
+            </span>
+          </div>
+          <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div className="kpi-strip">
+              <div className="kpi-tile">
+                <div className="kpi-label">Portfolio EV</div>
+                <div className={`kpi-value mono ${portfolioReport.expected_value_r >= 0 ? "text-bull" : "text-bear"}`}>
+                  {fmtR(portfolioReport.expected_value_r)}
+                </div>
+                <div className="kpi-sub mono">{portfolioReport.total_trades} total trades</div>
+              </div>
+              <div className="kpi-tile">
+                <div className="kpi-label">Combined Return</div>
+                <div className={`kpi-value mono ${portfolioReport.total_return_pct >= 0 ? "text-bull" : "text-bear"}`}>
+                  {fmtPct(portfolioReport.total_return_pct)}
+                </div>
+                <div className="kpi-sub mono">{fmtUsd(portfolioReport.initial_capital)} → {fmtUsd(portfolioReport.final_capital)}</div>
+              </div>
+              <div className="kpi-tile">
+                <div className="kpi-label">Portfolio Profit Factor</div>
+                <div className="kpi-value mono">{portfolioReport.profit_factor}</div>
+                <div className="kpi-sub mono">Win Rate {portfolioReport.win_rate_pct}%</div>
+              </div>
+              <div className="kpi-tile">
+                <div className="kpi-label">Portfolio Max DD</div>
+                <div className="kpi-value mono text-bear">-{portfolioReport.max_drawdown_pct}%</div>
+              </div>
+            </div>
+
+            {portfolioReport.equity_curve.length > 1 && (
+              <EquityChart
+                primary={portfolioReport.equity_curve.map((pt) => ({ time: Math.floor(pt.timestamp / 1000), value: pt.equity }))}
+                primaryLabel="Portfolio Equity ($)"
+                height={220}
+              />
+            )}
+
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Trades</th>
+                  <th>Win Rate</th>
+                  <th>EV (R)</th>
+                  <th>Profit Factor</th>
+                  <th>Return</th>
+                  <th>Max DD</th>
+                  <th>Grade</th>
+                </tr>
+              </thead>
+              <tbody className="mono">
+                {portfolioReport.per_symbol.map((p) => (
+                  <tr key={p.symbol}>
+                    <td><strong>{p.symbol}</strong></td>
+                    <td>{p.trades}</td>
+                    <td>{p.win_rate_pct}%</td>
+                    <td className={p.expected_value_r >= 0 ? "text-bull" : "text-bear"}>{fmtR(p.expected_value_r)}</td>
+                    <td>{p.profit_factor}</td>
+                    <td className={p.total_return_pct >= 0 ? "text-bull" : "text-bear"}>{fmtPct(p.total_return_pct)}</td>
+                    <td className="text-bear">-{p.max_drawdown_pct}%</td>
+                    <td><span className="badge">{p.ev_grade}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Mode 3 Output: 2D Parameter Sensitivity Heatmap */}
+      {runMode === "SWEEP" && sweepReport && (
+        <section className="panel">
+          <div className="panel-header">
+            <span className="panel-title">
+              2D Robustness Heatmap — {sweepReport.symbol} ({sweepReport.x_param} vs {sweepReport.y_param})
+            </span>
+            <span className={`badge ${sweepReport.plateau_positive_pct >= 50 ? "bull" : "amber"}`}>
+              Positive Plateau: {sweepReport.plateau_positive_pct}% of Grid
+            </span>
+          </div>
+          <div className="panel-body">
+            <div
+              className="heatmap-grid"
+              style={{ gridTemplateColumns: `90px repeat(${sweepReport.x_values.length}, minmax(95px, 1fr))` }}
+            >
+              <div className="mono text-muted" style={{ fontSize: "10.5px", padding: "6px" }}>
+                {sweepReport.y_param} \ {sweepReport.x_param}
+              </div>
+              {sweepReport.x_values.map((xv) => (
+                <div key={xv} className="mono" style={{ textAlign: "center", fontWeight: 600, fontSize: "11px", padding: "6px" }}>
+                  {xv}
+                </div>
+              ))}
+              {sweepReport.y_values.map((yv) => (
+                <>
+                  <div key={`y-${yv}`} className="mono" style={{ fontWeight: 600, fontSize: "11px", padding: "8px 6px" }}>
+                    {yv}
+                  </div>
+                  {sweepReport.x_values.map((xv) => {
+                    const cell = sweepReport.cells.find((c) => c.x === xv && c.y === yv);
+                    const ev = cell?.ev_r ?? 0;
+                    const bg =
+                      ev >= 0.2
+                        ? "rgba(45, 212, 155, 0.24)"
+                        : ev > 0
+                        ? "rgba(45, 212, 155, 0.11)"
+                        : ev > -0.2
+                        ? "rgba(226, 169, 59, 0.12)"
+                        : "rgba(229, 77, 93, 0.18)";
+                    return (
+                      <div key={`c-${yv}-${xv}`} className="heatmap-cell" style={{ background: bg }}>
+                        <div className={ev >= 0 ? "text-bull" : "text-bear"} style={{ fontWeight: 700 }}>
+                          {fmtR(ev)}
+                        </div>
+                        <div className="text-muted" style={{ fontSize: "10px" }}>
+                          PF {cell?.profit_factor ?? 0} · {cell?.total_trades ?? 0}t
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Mode 1 Output: Single-Pair Deep Backtest Report */}
+      {runMode === "SINGLE" && report && (
         <>
           {report.warnings.length > 0 && (
             <div className="alert-banner">
@@ -254,7 +857,6 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
             </div>
           )}
 
-          {/* KPI Strip */}
           <div className="kpi-strip">
             <div className="kpi-tile" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <div>
@@ -302,12 +904,9 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                 <span className="panel-title">Simulated Equity Curve ({report.exchange_source})</span>
                 <span className="badge mono">{report.execution_timeframe} / {report.htf_timeframe}</span>
               </div>
-              <div style={{ padding: "8px", background: "#0c1117" }}>
+              <div style={{ padding: "8px", background: "#040609" }}>
                 <EquityChart
-                  primary={report.equity_curve.map((pt) => ({
-                    time: Math.floor(pt.timestamp / 1000),
-                    value: pt.equity,
-                  }))}
+                  primary={report.equity_curve.map((pt) => ({ time: Math.floor(pt.timestamp / 1000), value: pt.equity }))}
                   primaryLabel="Equity ($)"
                   height={235}
                 />
@@ -320,20 +919,17 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
               </div>
               <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 {report.walk_forward ? (
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: "6px" }}>Walk-Forward Split (65% In-Sample vs 35% Out-of-Sample)</div>
-                    <div className="split-even">
-                      <div className="hw-card">
-                        <div className="text-muted">In-Sample ({report.walk_forward.in_sample_trades} trades)</div>
-                        <div className="mono" style={{ fontSize: "15px", fontWeight: 600 }}>
-                          EV {fmtR(report.walk_forward.in_sample_ev_r)} · PF {report.walk_forward.in_sample_profit_factor}
-                        </div>
+                  <div className="split-even">
+                    <div className="hw-card">
+                      <div className="text-muted">In-Sample ({report.walk_forward.in_sample_trades}t)</div>
+                      <div className="mono" style={{ fontSize: "14px", fontWeight: 600 }}>
+                        EV {fmtR(report.walk_forward.in_sample_ev_r)} · PF {report.walk_forward.in_sample_profit_factor}
                       </div>
-                      <div className="hw-card">
-                        <div className="text-muted">Out-of-Sample ({report.walk_forward.out_of_sample_trades} trades)</div>
-                        <div className={`mono ${report.walk_forward.out_of_sample_ev_r >= 0 ? "text-bull" : "text-bear"}`} style={{ fontSize: "15px", fontWeight: 600 }}>
-                          EV {fmtR(report.walk_forward.out_of_sample_ev_r)} · PF {report.walk_forward.out_of_sample_profit_factor}
-                        </div>
+                    </div>
+                    <div className="hw-card">
+                      <div className="text-muted">Out-of-Sample ({report.walk_forward.out_of_sample_trades}t)</div>
+                      <div className={`mono ${report.walk_forward.out_of_sample_ev_r >= 0 ? "text-bull" : "text-bear"}`} style={{ fontSize: "14px", fontWeight: 600 }}>
+                        EV {fmtR(report.walk_forward.out_of_sample_ev_r)} · PF {report.walk_forward.out_of_sample_profit_factor}
                       </div>
                     </div>
                   </div>
@@ -342,47 +938,38 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                 )}
 
                 {report.monte_carlo && (
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: "6px" }}>
-                      Monte Carlo Bootstrap ({report.monte_carlo.simulations} Resampled Equity Paths)
+                  <div className="mono" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", fontSize: "12px" }}>
+                    <div className="hw-card">
+                      <div className="text-muted">P05 Worst Case</div>
+                      <strong>{fmtUsd(report.monte_carlo.p05_final_equity)}</strong>
                     </div>
-                    <div className="mono" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", fontSize: "12px" }}>
-                      <div className="hw-card">
-                        <div className="text-muted">P05 Worst Case</div>
-                        <strong>{fmtUsd(report.monte_carlo.p05_final_equity)}</strong>
-                      </div>
-                      <div className="hw-card">
-                        <div className="text-muted">Median Equity</div>
-                        <strong className="text-bull">{fmtUsd(report.monte_carlo.median_final_equity)}</strong>
-                      </div>
-                      <div className="hw-card">
-                        <div className="text-muted">P95 Max DD</div>
-                        <strong className="text-bear">-{report.monte_carlo.p95_max_drawdown_pct}%</strong>
-                      </div>
+                    <div className="hw-card">
+                      <div className="text-muted">Median Equity</div>
+                      <strong className="text-bull">{fmtUsd(report.monte_carlo.median_final_equity)}</strong>
+                    </div>
+                    <div className="hw-card">
+                      <div className="text-muted">P95 Max DD</div>
+                      <strong className="text-bear">-{report.monte_carlo.p95_max_drawdown_pct}%</strong>
                     </div>
                   </div>
                 )}
 
                 {Object.keys(report.regime_breakdown).length > 0 && (
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: "4px" }}>Expectancy by Market Regime</div>
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                      {Object.entries(report.regime_breakdown).map(([reg, st]) => (
-                        <span key={reg} className={`badge mono ${st.ev_r >= 0 ? "bull" : "bear"}`}>
-                          {reg}: {fmtR(st.ev_r)} ({st.trades}t, {st.win_rate_pct}%)
-                        </span>
-                      ))}
-                    </div>
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    {Object.entries(report.regime_breakdown).map(([reg, st]) => (
+                      <span key={reg} className={`badge mono ${st.ev_r >= 0 ? "bull" : "bear"}`}>
+                        {reg}: {fmtR(st.ev_r)} ({st.trades}t, {st.win_rate_pct}%)
+                      </span>
+                    ))}
                   </div>
                 )}
               </div>
             </section>
           </div>
 
-          {/* Trade Ledger */}
           <section className="panel">
             <div className="panel-header">
-              <span className="panel-title">Simulated Trade Ledger ({report.trades.length} trades — net of fees, slippage &amp; funding)</span>
+              <span className="panel-title">Simulated Trade Ledger ({report.trades.length} trades)</span>
             </div>
             <div className="data-table-wrap" style={{ maxHeight: "320px", overflowY: "auto" }}>
               <table className="data-table">

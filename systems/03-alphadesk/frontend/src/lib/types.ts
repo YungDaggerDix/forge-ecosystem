@@ -21,6 +21,9 @@ export type SkipReason =
   | "manual_override"
   | "other";
 
+export type AlienTheme = "obsidian-silver" | "obsidian-gold";
+export type DeskKind = "watchlist" | "backtest" | "macro" | "scanner" | "journal" | "consultant";
+
 export interface WatchlistItem {
   symbol: string;
   exchange: string;
@@ -82,6 +85,11 @@ export interface StrategySpec {
   symbols: string[];
   execution_timeframe: Timeframe;
   htf_timeframe: Timeframe;
+  filter_logic: "AND" | "OR";
+  trigger_logic: "AND" | "OR";
+  entry_order_type: "MARKET_NEXT_OPEN" | "LIMIT_PULLBACK_EMA" | "LIMIT_ATR_OFFSET" | "STOP_BREAKOUT";
+  entry_limit_offset_atr: number;
+  entry_limit_expiry_bars: number;
   trend_filters: IndicatorCondition[];
   entry_triggers: IndicatorCondition[];
   key_level_lookback: number;
@@ -92,7 +100,12 @@ export interface StrategySpec {
     take_profit_rr: number[];
     tp_weights: number[];
     risk_per_trade_pct: number;
+    sizing_mode: "COMPOUND_PCT" | "FIXED_RISK_USD";
+    fixed_risk_usd: number;
     move_sl_to_be_at_r: number | null;
+    trailing_stop_mode: "NONE" | "ATR_TRAIL" | "EMA_TRAIL" | "SWING_TRAIL";
+    trailing_stop_value: number;
+    daily_max_loss_r: number | null;
     max_bars_in_trade: number;
   };
   friction: {
@@ -175,6 +188,130 @@ export interface BacktestReport {
   regime_breakdown: Record<string, { trades: number; win_rate_pct: number; ev_r: number; total_r: number }>;
 }
 
+export interface PortfolioBacktestReport {
+  strategy_name: string;
+  symbols: string[];
+  initial_capital: number;
+  final_capital: number;
+  total_return_pct: number;
+  total_trades: number;
+  win_rate_pct: number;
+  expected_value_r: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  ev_grade: string;
+  per_symbol: {
+    symbol: string;
+    trades: number;
+    win_rate_pct: number;
+    expected_value_r: number;
+    profit_factor: number;
+    total_return_pct: number;
+    max_drawdown_pct: number;
+    ev_grade: string;
+  }[];
+  equity_curve: { timestamp: number; equity: number; drawdown_pct: number; trade_num: number }[];
+}
+
+export interface ParameterSweepReport {
+  symbol: string;
+  x_param: string;
+  x_values: number[];
+  y_param: string;
+  y_values: number[];
+  plateau_positive_pct: number;
+  best_cell: {
+    x: number;
+    y: number;
+    ev_r: number;
+    profit_factor: number;
+    win_rate_pct: number;
+    total_trades: number;
+    max_drawdown_pct: number;
+    ev_grade: string;
+  } | null;
+  cells: {
+    x: number;
+    y: number;
+    ev_r: number;
+    profit_factor: number;
+    win_rate_pct: number;
+    total_trades: number;
+    max_drawdown_pct: number;
+    ev_grade: string;
+  }[];
+}
+
+export interface MacroCalendarEvent {
+  event_id: string;
+  title: string;
+  country: string;
+  impact: "HIGH" | "MEDIUM" | "LOW" | "HOLIDAY";
+  timestamp_ms: number;
+  iso_time: string;
+  forecast: string;
+  previous: string;
+  minutes_until: number;
+  crypto_sensitivity: "CRITICAL" | "HIGH" | "MODERATE" | "LOW";
+  expected_atr_multiplier: number;
+  source: string;
+}
+
+export interface CryptoNewsItem {
+  news_id: string;
+  title: string;
+  source: string;
+  published_at_ms: number;
+  iso_time: string;
+  url: string;
+  summary: string;
+  sentiment: "BULLISH" | "BEARISH" | "NEUTRAL";
+  sentiment_score: number;
+  affected_assets: string[];
+  urgency: "BREAKING" | "HIGH" | "NORMAL";
+}
+
+export interface ScenarioProjection {
+  scenario: "HAWKISH_RISK_OFF" | "DOVISH_RISK_ON" | "IN_LINE_MEAN_REVERT";
+  label: string;
+  probability_weight_pct: number;
+  expected_move_pct: number;
+  projected_price: number;
+  estimated_r_outcome: number;
+  estimated_pnl_usd: number;
+  trigger_conditions: string;
+  recommended_action: string;
+}
+
+export interface TradeOutcomeEstimate {
+  symbol: string;
+  direction: Direction;
+  trade_state: "UPCOMING" | "ENTERED_ACTIVE";
+  live_price: number;
+  entry_price: number;
+  stop_loss: number;
+  take_profits: number[];
+  distance_to_sl_pct: number;
+  primary_rr: number;
+  position_units: number;
+  notional_usd: number;
+  max_risk_usd: number;
+  live_atr_pct: number;
+  expected_event_wick_pct: number;
+  stop_sweep_risk: "LOW" | "MODERATE" | "HIGH" | "EXTREME";
+  stop_sweep_probability_pct: number;
+  regime: MarketRegime;
+  ml_directional_confidence: number;
+  macro_sentiment_bias: "BULLISH" | "BEARISH" | "NEUTRAL";
+  news_sentiment_score: number;
+  colliding_events: MacroCalendarEvent[];
+  relevant_headlines: CryptoNewsItem[];
+  scenarios: ScenarioProjection[];
+  composite_expected_r: number;
+  risk_recommendations: string[];
+  ai_executive_brief: string;
+}
+
 export interface TraderProfile {
   profile_id: string;
   name: string;
@@ -230,6 +367,7 @@ export interface TradeSetupAlert {
   ml_confidence: number;
   regime: MarketRegime;
   rationale: string[];
+  news_risk_warning?: string | null;
   status: TradeStatus;
   skip_reason: SkipReason | null;
   user_notes: string;
@@ -276,10 +414,12 @@ export interface MLModelStatus {
 
 export interface HealthSnapshot {
   status: string;
+  version?: string;
   timestamp: string;
   env: string;
   live_execution_enabled: boolean;
   active_exchange: string;
+  next_macro_event?: MacroCalendarEvent | null;
   storage: {
     used_mb: number;
     used_gb: number;

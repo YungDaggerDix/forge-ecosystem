@@ -39,17 +39,17 @@ export default function EquityChart({
       width: el.clientWidth,
       height,
       layout: {
-        background: { type: ColorType.Solid, color: "#0c1117" },
-        textColor: "#93a3b8",
+        background: { type: ColorType.Solid, color: "#040609" },
+        textColor: "#8a96a8",
         fontFamily: "var(--font-mono), monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "rgba(34, 47, 64, 0.35)" },
-        horzLines: { color: "rgba(34, 47, 64, 0.35)" },
+        vertLines: { color: "rgba(212, 224, 240, 0.05)" },
+        horzLines: { color: "rgba(212, 224, 240, 0.05)" },
       },
-      rightPriceScale: { borderColor: "#222f40" },
-      timeScale: { borderColor: "#222f40", timeVisible: true },
+      rightPriceScale: { borderColor: "rgba(212, 224, 240, 0.14)" },
+      timeScale: { borderColor: "rgba(212, 224, 240, 0.14)", timeVisible: true },
     });
 
     const dedupeSort = (pts: SeriesPoint[]) => {
@@ -62,23 +62,23 @@ export default function EquityChart({
 
     if (secondary && secondary.length > 0) {
       const s1 = chart.addSeries(LineSeries, {
-        color: "#38bdf8",
+        color: "#e2ebf6",
         lineWidth: 2,
         title: primaryLabel,
       });
       s1.setData(dedupeSort(primary));
 
       const s2 = chart.addSeries(LineSeries, {
-        color: "#22c58b",
+        color: "#dbb352",
         lineWidth: 2,
         title: secondaryLabel || "Executed",
       });
       s2.setData(dedupeSort(secondary));
     } else {
       const area = chart.addSeries(AreaSeries, {
-        lineColor: "#22c58b",
-        topColor: "rgba(34, 197, 139, 0.25)",
-        bottomColor: "rgba(34, 197, 139, 0.01)",
+        lineColor: "#dbb352",
+        topColor: "rgba(219, 179, 82, 0.24)",
+        bottomColor: "rgba(219, 179, 82, 0.01)",
         lineWidth: 2,
         title: primaryLabel,
       });

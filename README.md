@@ -7,7 +7,7 @@ A modular open-source monorepo designed to run **completely free locally** on co
 | Phase | System | Status | Description |
 | :--- | :--- | :--- | :--- |
 | **Phase 0** | `packages/shared-schemas` & `shared-llm` (`MeshGPU Core` v0.1) | **Implemented** | Canonical Pydantic contracts + Unified Local Ollama (5060 Ti 16 GB) / Free Cloud LLM Router with automatic failover & zero-key fallback |
-| **Phase 1** | `systems/03-alphadesk` (**AlphaDesk Quant**) | **Implemented** | Multi-exchange crypto watchlist, ZSTD Parquet/DuckDB lakehouse, NL-to-DSL strategy compiler, anti-lookahead backtester, live 30m/4H trigger scanner, Taken/Missed/Skipped shadow-PnL journal, Dual-Brain ML + RAG AI Consultant |
+| **Phase 1 / 1.5** | `systems/03-alphadesk` (**AlphaDesk Quant v2**) | **Implemented** | Alien Obsidian Black/Silver & Black/Gold hover-dock multi-tab HUD, live ForexFactory macro calendar + crypto RSS wire, entered/upcoming trade outcome & stop-sweep estimator, 21-criteria AND/OR anti-lookahead backtester + multi-pair portfolio & 2D parameter sensitivity heatmaps, missed-trade shadow-PnL journal, Dual-Brain Purged-CV ML + news-aware AI Consultant |
 | **Phase 2** | `systems/01-apexaudit` (**ApexAudit / FixForge**) | Planned | B2B business flaw scanner, POPIA/GDPR-compliant outreach & plug-in remediation factory |
 | **Phase 3** | `systems/02-flowforge` (**FlowForge Studio**) | Planned | Google Flow Pro credit-budget video factory, 9th-Gen NVENC assembly & VidIQ-aligned YouTube optimizer |
 | **Phase 4** | `systems/06-nexusos` & `07-sentinelpr` | Planned | Unified approval inbox, private RAG second-brain, P&L ledger & automated code/security PR auditor |

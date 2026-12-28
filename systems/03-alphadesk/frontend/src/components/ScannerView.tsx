@@ -65,13 +65,15 @@ export default function ScannerView({ onJournalChanged }: { onJournalChanged?: (
         radar: RadarRow[];
         new_alerts_created: number;
         active_alerts: TradeSetupAlert[];
+        macro_warning?: string | null;
       }>("/api/scanner/scan?lookback_bars=180", { method: "POST" });
       setRadar(res.radar);
       setAlerts(res.active_alerts);
       const triggered = res.radar.filter((r) => r.readiness === "TRIGGERED").length;
       const armed = res.radar.filter((r) => r.readiness === "ARMED_WATCH").length;
       setDigestHeadline(
-        `Scanned ${res.radar.length} pair/strategy tracks: ${triggered} live trigger(s), ${armed} armed near HTF key structure, ${res.new_alerts_created} new setup(s) logged.`
+        `Scanned ${res.radar.length} pair/strategy tracks: ${triggered} live trigger(s), ${armed} armed near HTF key structure, ${res.new_alerts_created} new setup(s) logged.` +
+          (res.macro_warning ? ` | ${res.macro_warning}` : "")
       );
       onJournalChanged?.();
     } catch (err) {

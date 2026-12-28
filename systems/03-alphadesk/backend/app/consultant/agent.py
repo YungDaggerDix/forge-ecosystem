@@ -1,4 +1,12 @@
-"""Brain 2: Tool-Augmented AI Crypto Consultant powered by MeshGPURouter (5060 Ti Ollama / Free Cloud / Deterministic)."""
+"""Brain 2: News-Aware Tool-Augmented AI Crypto Consultant powered by MeshGPURouter.
+
+Combines deterministic live tools:
+- Live market snapshot (12/21 EMA, 4H key levels, ATR, RSI, regime, ML probability)
+- Live ForexFactory Macro Economic Calendar & Crypto News Wire (sentiment & stop-sweep collision audit)
+- Latest backtest EV / robustness context
+- Missed-trade & entered-trade execution leakage journal
+- Curated Quant Knowledge Base RAG
+"""
 
 from __future__ import annotations
 
@@ -11,6 +19,7 @@ from app.data.lakehouse import ParquetLakehouse
 from app.journal.service import JournalService
 from app.journal.store import AlphaDeskStore
 from app.ml.quant_brain import QuantMLBrain
+from app.news.feeds import MacroNewsAggregator
 from app.strategy.indicators import (
     classify_regime_series,
     compute_atr,
@@ -23,7 +32,7 @@ from packages.shared_schemas.alphadesk import ConsultantQueryRequest, Consultant
 
 
 class CryptoQuantConsultant:
-    """Grounded quantitative assistant that runs deterministic market, backtest & journal tools before replying."""
+    """Grounded quantitative assistant that runs deterministic market, macro/news, backtest & journal tools before replying."""
 
     def __init__(
         self,
@@ -32,6 +41,7 @@ class CryptoQuantConsultant:
         journal: JournalService,
         ml_brain: QuantMLBrain,
         router: MeshGPURouter,
+        news_aggregator: MacroNewsAggregator | None = None,
         kb: QuantKnowledgeBase | None = None,
     ) -> None:
         self.store = store
@@ -39,6 +49,7 @@ class CryptoQuantConsultant:
         self.journal = journal
         self.ml_brain = ml_brain
         self.router = router
+        self.news = news_aggregator or MacroNewsAggregator()
         self.kb = kb or QuantKnowledgeBase()
 
     async def _gather_live_market_tool(self, symbol: str, timeframe: str) -> dict[str, Any]:
@@ -88,10 +99,43 @@ class CryptoQuantConsultant:
             "ml_short_probability": round(ml_short * 100.0, 1),
         }
 
+    async def _gather_macro_and_news_tool(self, symbol: str) -> dict[str, Any]:
+        try:
+            events = await self.news.get_macro_calendar()
+            upcoming_hi = [
+                e for e in events if -30 <= e.minutes_until <= 72 * 60 and (e.impact in ("HIGH", "MEDIUM") or e.crypto_sensitivity in ("CRITICAL", "HIGH"))
+            ][:5]
+            headlines = await self.news.get_crypto_news(asset_filter=symbol, limit=5)
+            avg_sent = round(sum(h.sentiment_score for h in headlines) / max(len(headlines), 1), 3) if headlines else 0.0
+            bias = "BULLISH" if avg_sent >= 0.14 else ("BEARISH" if avg_sent <= -0.14 else "NEUTRAL")
+            return {
+                "upcoming_macro_catalysts": [
+                    {
+                        "title": e.title,
+                        "country": e.country,
+                        "impact": e.impact,
+                        "minutes_until": e.minutes_until,
+                        "expected_atr_multiplier": e.expected_atr_multiplier,
+                        "forecast": e.forecast,
+                        "previous": e.previous,
+                    }
+                    for e in upcoming_hi
+                ],
+                "news_sentiment_bias": bias,
+                "news_sentiment_score": avg_sent,
+                "top_headlines": [
+                    {"source": h.source, "title": h.title, "sentiment": h.sentiment}
+                    for h in headlines[:4]
+                ],
+            }
+        except Exception:
+            return {"upcoming_macro_catalysts": [], "news_sentiment_bias": "NEUTRAL", "news_sentiment_score": 0.0, "top_headlines": []}
+
     def _build_deterministic_reply(
         self,
         question: str,
         market: dict[str, Any],
+        macro_ctx: dict[str, Any],
         latest_bt: dict[str, Any] | None,
         leakage: dict[str, Any],
         ml_stat: dict[str, Any],
@@ -109,8 +153,29 @@ class CryptoQuantConsultant:
                 f"- **EMA Ribbon**: 12 EMA `${market['ema_12']:,.2f}` / 21 EMA `${market['ema_21']:,.2f}` / 50 EMA `${market['ema_50']:,.2f}` — **{ema_state}**\n"
                 f"- **Causal 4H Key Levels**: Resistance `${market['htf_4h_key_resistance'] or 'N/A'}` | Support `${market['htf_4h_key_support'] or 'N/A'}`\n"
                 f"- **Quant ML Brain Setup Probabilities**: Long `{market['ml_long_probability']}%` vs Short `{market['ml_short_probability']}%` "
-                f"({'Trained LightGBM ROC-AUC ' + str(ml_stat.get('purged_cv_roc_auc')) if ml_stat.get('trained') else 'Structural Prior — click Train Quant ML to calibrate on multi-month history'})"
+                f"({'Trained LightGBM ROC-AUC ' + str(ml_stat.get('purged_cv_roc_auc')) if ml_stat.get('trained') else 'Structural Prior'})"
             )
+
+        # Macro Calendar & Crypto News Intelligence
+        cats = macro_ctx.get("upcoming_macro_catalysts") or []
+        heads = macro_ctx.get("top_headlines") or []
+        if cats or heads:
+            macro_lines = [
+                f"\n### ForexFactory Macro Calendar & Crypto Wire (`Bias: {macro_ctx.get('news_sentiment_bias', 'NEUTRAL')} {macro_ctx.get('news_sentiment_score', 0.0):+.2f}`)"
+            ]
+            if cats:
+                for c in cats[:3]:
+                    hrs = c["minutes_until"] / 60.0
+                    eta = f"in {hrs:.1f}h" if hrs >= 1 else f"in {c['minutes_until']}m"
+                    macro_lines.append(
+                        f"- **[{c['impact']} {c['country']}] {c['title']}** ({eta}) — Est. `{c['expected_atr_multiplier']}x` ATR wick expansion"
+                        + (f" (Forecast `{c['forecast']}` vs Prev `{c['previous']}`)" if c.get("forecast") else "")
+                    )
+            else:
+                macro_lines.append("- **Macro Window**: No Red/Orange high-impact ForexFactory releases inside the next 72h.")
+            if heads:
+                macro_lines.append("- **Key Wire Headlines**: " + " | ".join(f"[{h['sentiment']}] {h['title']} ({h['source']})" for h in heads[:2]))
+            lines.append("\n".join(macro_lines))
 
         if latest_bt:
             lines.append(
@@ -130,26 +195,25 @@ class CryptoQuantConsultant:
         if kb_hits:
             top = kb_hits[0]
             excerpt = str(top["content"]).strip().splitlines()
-            snippet = "\n".join(excerpt[:6])
-            lines.append(f"\n### Quantitative Principle Applied (`{top['source']}`)\n{snippet}")
+            lines.append(f"\n### Quantitative Principle Applied (`{top['source']}`)\n" + "\n".join(excerpt[:5]))
 
         q_lower = question.lower()
-        if any(w in q_lower for w in ("size", "risk", "position", "sl", "stop")):
+        if any(w in q_lower for w in ("size", "risk", "position", "sl", "stop", "outcome", "news", "cpi", "fomc", "trade")):
             profile = self.store.get_profile()
             risk_usd = profile.account_equity_usd * (profile.risk_per_trade_pct / 100.0)
             atr = float(market.get("atr_14", 0.0) or 0.0)
             price = float(market.get("price", 0.0) or 0.0)
+            peak_mult = max((c["expected_atr_multiplier"] for c in cats), default=1.0)
             if atr > 0 and price > 0:
-                sl_dist = atr * 1.5
+                sl_dist = atr * 1.5 * (1.25 if peak_mult >= 1.8 else 1.0)
                 units = risk_usd / sl_dist
                 lines.append(
-                    f"\n### Actionable Position Sizing Check (Profile: `${profile.account_equity_usd:,.0f}` @ `{profile.risk_per_trade_pct}%` = `${risk_usd:,.2f}` risk)\n"
-                    f"- Using `1.5x ATR` (`${sl_dist:,.2f}`) invalidation stop on `{sym}`: max position = **`{units:.4f}` units** (`${units * price:,.2f}` notional) so a stop-out stays strictly capped at `-1.0R`."
+                    f"\n### Event-Adjusted Risk & Position Sizing (`${profile.account_equity_usd:,.0f}` @ `{profile.risk_per_trade_pct}%` = `${risk_usd:,.2f}` risk)\n"
+                    f"- Volatility-adjusted stop distance (`{sl_dist / price * 100:.2f}%`, `{peak_mult:.2f}x` macro multiplier): max size **`{units:.4f}` units** (`${units * price:,.2f}` notional) so event wicks cannot trigger catastrophic slippage."
                 )
 
         lines.append(
-            "\n*Note: Quantitative research output grounded in live market tools — not financial advice. "
-            "Connect local Ollama (`qwen2.5:14b`) on your RTX 5060 Ti or a free Gemini/Groq key for conversational deep dives.*"
+            "\n*Research telemetry grounded in live ForexFactory, crypto RSS, and exchange feeds — not financial advice.*"
         )
         return "\n".join(lines)
 
@@ -158,9 +222,13 @@ class CryptoQuantConsultant:
         timeframe = req.timeframe or "30m"
         tools_executed: list[str] = []
 
-        # 1. Execute deterministic live tools first (zero hallucination guarantee)
         market_ctx = await self._gather_live_market_tool(symbol, timeframe)
         tools_executed.append(f"get_live_market_snapshot({symbol}, {timeframe})")
+
+        macro_ctx: dict[str, Any] = {}
+        if req.include_macro_news:
+            macro_ctx = await self._gather_macro_and_news_tool(symbol)
+            tools_executed.append(f"get_forexfactory_and_crypto_news({symbol})")
 
         latest_bt_obj = self.store.get_latest_backtest(symbol) or self.store.get_latest_backtest()
         latest_bt_ctx = None
@@ -192,17 +260,17 @@ class CryptoQuantConsultant:
 
         citations = [str(h["source"]) for h in kb_hits]
 
-        # 2. Route synthesis through MeshGPURouter (5060 Ti Ollama -> Free Cloud -> Deterministic Quant Engine)
         sys_prompt = (
             "You are AlphaDesk Quant Consultant — a disciplined institutional crypto quantitative researcher. "
-            "NEVER invent prices, EMAs, EVs, or guaranteed profits. ONLY cite exact figures provided in the "
-            "verified TOOL_CONTEXT below. Give concise, mathematically rigorous, actionable analysis on structure, "
-            "EV, regime alignment, position sizing, and execution leakage."
+            "NEVER invent prices, EMAs, EVs, macro releases, or guaranteed profits. ONLY cite exact figures provided in "
+            "the verified TOOL_CONTEXT below. Combine technical structure, ForexFactory macro catalysts, live crypto news "
+            "sentiment, backtest EV, and execution leakage into crisp scenario-based risk guidance."
         )
         kb_blob = "\n\n".join(f"[{h['source']}]\n{h['content']}" for h in kb_hits)
         context_msg = (
             f"VERIFIED TOOL_CONTEXT:\n"
             f"- LIVE_MARKET: {market_ctx}\n"
+            f"- MACRO_AND_NEWS: {macro_ctx}\n"
             f"- LATEST_BACKTEST: {latest_bt_ctx}\n"
             f"- JOURNAL_LEAKAGE: {leakage_ctx}\n"
             f"- QUANT_ML_STATUS: {ml_ctx}\n"
@@ -219,6 +287,7 @@ class CryptoQuantConsultant:
             reply_text = self._build_deterministic_reply(
                 question=req.message,
                 market=market_ctx,
+                macro_ctx=macro_ctx,
                 latest_bt=latest_bt_ctx,
                 leakage=leakage_ctx,
                 ml_stat=ml_ctx,
@@ -233,6 +302,7 @@ class CryptoQuantConsultant:
             citations=citations,
             structured_data={
                 "market": market_ctx,
+                "macro_news": macro_ctx,
                 "latest_backtest": latest_bt_ctx,
                 "leakage": leakage_ctx,
                 "ml_status": ml_ctx,

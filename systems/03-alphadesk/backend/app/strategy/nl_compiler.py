@@ -1,7 +1,8 @@
-"""Natural-Language to Deterministic StrategySpec AST Compiler.
+"""Natural-Language to Deterministic StrategySpec AST Compiler (v2).
 
-Uses MeshGPURouter (local 5060 Ti Ollama or free cloud LLM) when available,
-with a rock-solid deterministic quant parser fallback so zero-key compilation always works.
+Recognizes classic EMA/HTF rules plus institutional v2 criteria:
+VWAP, ADX, Supertrend, Liquidity Sweeps, FVG, Bollinger Squeeze, MACD,
+UTC Session Windows, Red-Folder News Blackouts, Limit/Stop entries, and Trailing Stops.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
     if not symbols:
         symbols = [default_symbol.upper()]
 
-    # 3. Timeframes mentioned (sorted smallest = execution TF, largest = HTF)
+    # 3. Timeframes mentioned
     found_tfs: list[str] = []
     for m in re.finditer(r"\b(1m|5m|15m|30m|1h|2h|4h|1d|daily)\b", text):
         tf = "1d" if m.group(1) == "daily" else m.group(1)
@@ -65,7 +66,7 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
         exec_tf = "30m"
         htf_tf = "4h"
 
-    # 4. EMA spans (e.g. "12/21 ema", "9 and 20 ema", "50 ema")
+    # 4. EMA spans
     fast_ema, slow_ema = 12, 21
     ema_pair = re.search(r"(\d{1,3})\s*[/\-&]\s*(\d{1,3})\s*ema", text)
     if not ema_pair:
@@ -78,65 +79,68 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
     trend_filters: list[IndicatorCondition] = []
     entry_triggers: list[IndicatorCondition] = []
 
-    if "ema" in text or "trend" in text:
+    if "ema" in text or ("trend" in text and "supertrend" not in text):
         if direction == "LONG":
-            trend_filters.append(
-                IndicatorCondition(
-                    kind="PRICE_ABOVE_EMA_STACK",
-                    timeframe=exec_tf,
-                    params={"fast": fast_ema, "slow": slow_ema},
-                )
-            )
-            trend_filters.append(
-                IndicatorCondition(
-                    kind="EMA_FAST_ABOVE_SLOW",
-                    timeframe=exec_tf,
-                    params={"fast": fast_ema, "slow": slow_ema},
-                )
-            )
+            trend_filters.append(IndicatorCondition(kind="PRICE_ABOVE_EMA_STACK", timeframe=exec_tf, params={"fast": fast_ema, "slow": slow_ema}))
+            trend_filters.append(IndicatorCondition(kind="EMA_FAST_ABOVE_SLOW", timeframe=exec_tf, params={"fast": fast_ema, "slow": slow_ema}))
         else:
-            trend_filters.append(
-                IndicatorCondition(
-                    kind="PRICE_BELOW_EMA_STACK",
-                    timeframe=exec_tf,
-                    params={"fast": fast_ema, "slow": slow_ema},
-                )
-            )
-            trend_filters.append(
-                IndicatorCondition(
-                    kind="EMA_FAST_BELOW_SLOW",
-                    timeframe=exec_tf,
-                    params={"fast": fast_ema, "slow": slow_ema},
-                )
-            )
+            trend_filters.append(IndicatorCondition(kind="PRICE_BELOW_EMA_STACK", timeframe=exec_tf, params={"fast": fast_ema, "slow": slow_ema}))
+            trend_filters.append(IndicatorCondition(kind="EMA_FAST_BELOW_SLOW", timeframe=exec_tf, params={"fast": fast_ema, "slow": slow_ema}))
 
-    # 5. HTF Key-Level Close trigger
+    # 5. Institutional v2 Criteria
+    if "vwap" in text:
+        side = "BELOW" if (direction == "SHORT" or "below vwap" in text) else "ABOVE"
+        trend_filters.append(IndicatorCondition(kind="PRICE_VS_VWAP", timeframe=exec_tf, params={"side": side}))
+        notes.append(f"Added causal daily UTC VWAP filter ({side}).")
+
+    if "adx" in text:
+        adx_m = re.search(r"adx[^0-9]{0,10}(\d{1,2})", text)
+        min_adx = float(adx_m.group(1)) if adx_m else 20.0
+        trend_filters.append(IndicatorCondition(kind="ADX_TREND_STRENGTH", timeframe=exec_tf, params={"period": 14, "min_adx": min_adx}))
+        notes.append(f"Added Wilder ADX >= {min_adx:.0f} trend strength gate.")
+
+    if "supertrend" in text:
+        trend_filters.append(IndicatorCondition(kind="SUPERTREND_ALIGNED", timeframe=exec_tf, params={"period": 10, "multiplier": 3.0}))
+        notes.append("Added causal Supertrend(10, 3.0) direction filter.")
+
+    if "macd" in text:
+        entry_triggers.append(IndicatorCondition(kind="MACD_HISTOGRAM_BIAS", timeframe=exec_tf, params={"fast": 12, "slow": 26, "signal": 9}))
+        notes.append("Added MACD histogram momentum trigger.")
+
+    if "sweep" in text or "liquidity" in text:
+        entry_triggers.append(IndicatorCondition(kind="LIQUIDITY_SWEEP_RECLAIM", timeframe=exec_tf, params={"lookback": 20}))
+        notes.append("Added causal 20-bar Liquidity Sweep & Reclaim trigger.")
+
+    if "fvg" in text or "fair value" in text or "imbalance" in text:
+        entry_triggers.append(IndicatorCondition(kind="FVG_IMBALANCE_FILL", timeframe=exec_tf, params={"max_age_bars": 24}))
+        notes.append("Added causal 3-candle Fair Value Gap (FVG) mitigation trigger.")
+
+    if "bollinger" in text or "squeeze" in text:
+        entry_triggers.append(IndicatorCondition(kind="BOLLINGER_SQUEEZE_BREAKOUT", timeframe=exec_tf, params={"period": 20, "std_mult": 2.0, "max_bandwidth_pct": 6.0}))
+        notes.append("Added Bollinger Squeeze Breakout trigger.")
+
+    if any(w in text for w in ("london", "ny session", "new york", "session")):
+        trend_filters.append(IndicatorCondition(kind="SESSION_UTC_WINDOW", timeframe=exec_tf, params={"start_hour": 7, "end_hour": 21}))
+        notes.append("Restricted entries to London/NY UTC liquidity window (07:00-21:00 UTC).")
+
+    if any(w in text for w in ("avoid news", "no news", "red folder", "forexfactory", "blackout")):
+        trend_filters.append(IndicatorCondition(kind="AVOID_RED_FOLDER_NEWS", timeframe=exec_tf, params={"buffer_minutes": 60}))
+        notes.append("Enabled ForexFactory Red-Folder News Blackout (+/- 60m).")
+
+    # 6. HTF Key-Level Close trigger
     if any(k in text for k in ("key level", "resistance", "support", "close above", "close below", "breakout", "breakdown", "4h close", "htf")):
         if direction == "LONG":
-            entry_triggers.append(
-                IndicatorCondition(kind="HTF_CLOSE_ABOVE_KEY_LEVEL", timeframe=htf_tf, params={"lookback": 20})
-            )
+            entry_triggers.append(IndicatorCondition(kind="HTF_CLOSE_ABOVE_KEY_LEVEL", timeframe=htf_tf, params={"lookback": 20}))
             notes.append(f"Compiled causal {htf_tf} close above confirmed swing key resistance (zero lookahead).")
         else:
-            entry_triggers.append(
-                IndicatorCondition(kind="HTF_CLOSE_BELOW_KEY_LEVEL", timeframe=htf_tf, params={"lookback": 20})
-            )
+            entry_triggers.append(IndicatorCondition(kind="HTF_CLOSE_BELOW_KEY_LEVEL", timeframe=htf_tf, params={"lookback": 20}))
             notes.append(f"Compiled causal {htf_tf} close below confirmed swing key support (zero lookahead).")
 
-    # 6. Continuation / pullback / RSI / volume triggers
     if "pullback" in text or "retest" in text:
-        entry_triggers.append(
-            IndicatorCondition(
-                kind="PULLBACK_TO_EMA",
-                timeframe=exec_tf,
-                params={"fast": fast_ema, "slow": slow_ema},
-            )
-        )
+        entry_triggers.append(IndicatorCondition(kind="PULLBACK_TO_EMA", timeframe=exec_tf, params={"fast": fast_ema, "slow": slow_ema}))
         notes.append(f"Added {exec_tf} pullback-to-{fast_ema} EMA reclaim trigger.")
     elif "continuation" in text or not entry_triggers:
-        entry_triggers.append(
-            IndicatorCondition(kind="CONTINUATION_BREAKOUT", timeframe=exec_tf, params={"lookback": 6})
-        )
+        entry_triggers.append(IndicatorCondition(kind="CONTINUATION_BREAKOUT", timeframe=exec_tf, params={"lookback": 6}))
         notes.append(f"Added {exec_tf} continuation structure trigger.")
 
     if "rsi" in text:
@@ -148,7 +152,19 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
     if "volume" in text:
         entry_triggers.append(IndicatorCondition(kind="VOLUME_SPIKE", timeframe=exec_tf, params={"multiplier": 1.35}))
 
-    # 7. Risk model extraction
+    # 7. Order type & Risk model extraction
+    entry_order_type = "MARKET_NEXT_OPEN"
+    if "limit" in text:
+        entry_order_type = "LIMIT_PULLBACK_EMA" if "ema" in text else "LIMIT_ATR_OFFSET"
+        notes.append(f"Configured {entry_order_type} entry execution.")
+    elif "stop entry" in text or "stop breakout" in text:
+        entry_order_type = "STOP_BREAKOUT"
+
+    trail_mode = "NONE"
+    if "trail" in text:
+        trail_mode = "EMA_TRAIL" if "ema trail" in text else ("SWING_TRAIL" if "swing trail" in text else "ATR_TRAIL")
+        notes.append(f"Enabled dynamic {trail_mode} runner protection.")
+
     risk_pct = 1.0
     rp_match = re.search(r"(\d(?:\.\d)?)\s*%\s*risk", text)
     if rp_match:
@@ -169,6 +185,7 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
         symbols=symbols,
         execution_timeframe=exec_tf,
         htf_timeframe=htf_tf,
+        entry_order_type=entry_order_type,  # type: ignore[arg-type]
         trend_filters=trend_filters,
         entry_triggers=entry_triggers,
         risk_model=RiskModelSpec(
@@ -178,6 +195,7 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
             tp_weights=[0.4, 0.35, 0.25],
             risk_per_trade_pct=risk_pct,
             move_sl_to_be_at_r=1.0,
+            trailing_stop_mode=trail_mode,  # type: ignore[arg-type]
         ),
     )
     return spec, notes
@@ -190,7 +208,7 @@ async def compile_natural_language_strategy(
 ) -> dict[str, Any]:
     """Compile natural-language strategy description into an auditable StrategySpec."""
     det_spec, notes = deterministic_compile_nl(prompt, default_symbol=default_symbol)
-    compiler_used = "deterministic_ast_parser"
+    compiler_used = "deterministic_ast_parser_v2"
 
     if router is not None and router.config.mode != "deterministic_only":
         sys_prompt = (
@@ -200,7 +218,10 @@ async def compile_natural_language_strategy(
             "trend_filters ([{kind, timeframe, params}]), entry_triggers ([{kind, timeframe, params}]). "
             "Valid kinds: PRICE_ABOVE_EMA_STACK, PRICE_BELOW_EMA_STACK, EMA_FAST_ABOVE_SLOW, "
             "EMA_FAST_BELOW_SLOW, HTF_CLOSE_ABOVE_KEY_LEVEL, HTF_CLOSE_BELOW_KEY_LEVEL, "
-            "RSI_RANGE, VOLUME_SPIKE, PULLBACK_TO_EMA, CONTINUATION_BREAKOUT. Return ONLY valid JSON."
+            "RSI_RANGE, VOLUME_SPIKE, PULLBACK_TO_EMA, CONTINUATION_BREAKOUT, PRICE_VS_VWAP, "
+            "ADX_TREND_STRENGTH, SUPERTREND_ALIGNED, LIQUIDITY_SWEEP_RECLAIM, FVG_IMBALANCE_FILL, "
+            "BOLLINGER_SQUEEZE_BREAKOUT, MACD_HISTOGRAM_BIAS, ATR_VOLATILITY_BAND, SESSION_UTC_WINDOW, "
+            "AVOID_RED_FOLDER_NEWS. Return ONLY valid JSON."
         )
         llm_res = await router.complete(
             sys_prompt,
