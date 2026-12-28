@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Grid3X3, Layers, Play, Plus, ShieldCheck, Sliders, Sparkles, Trash2 } from "lucide-react";
+import {
+  BookmarkPlus,
+  CheckCircle2,
+  Grid3X3,
+  Layers,
+  Play,
+  Plus,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from "lucide-react";
 import EquityChart from "@/components/EquityChart";
 import { apiFetch, fmtPct, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
 import type {
@@ -15,17 +27,20 @@ import type {
 } from "@/lib/types";
 
 const CONDITION_CATALOG: { kind: string; label: string; defaultParams: Record<string, number | string> }[] = [
+  { kind: "KEY_LEVEL_TOUCH", label: "Key Level Touch / Sweep Zone", defaultParams: { lookback: 18, tolerance_atr: 0.65 } },
+  { kind: "MARKET_STRUCTURE_BREAK", label: "Market Structure Break (CHoCH/BOS)", defaultParams: { pivot_window: 2, lookback: 16 } },
+  { kind: "EMA_ZONE_RETEST", label: "EMA Ribbon Zone Retest", defaultParams: { fast: 12, slow: 21, tolerance_pct: 0.005 } },
+  { kind: "LIQUIDITY_SWEEP_RECLAIM", label: "Liquidity Sweep & Reclaim", defaultParams: { lookback: 18 } },
+  { kind: "FVG_IMBALANCE_FILL", label: "Fair Value Gap (FVG) Retest", defaultParams: { max_age_bars: 24 } },
   { kind: "PRICE_ABOVE_EMA_STACK", label: "Price > EMA Stack", defaultParams: { fast: 12, slow: 21 } },
   { kind: "PRICE_BELOW_EMA_STACK", label: "Price < EMA Stack", defaultParams: { fast: 12, slow: 21 } },
   { kind: "EMA_FAST_ABOVE_SLOW", label: "Fast EMA > Slow EMA", defaultParams: { fast: 12, slow: 21 } },
   { kind: "EMA_FAST_BELOW_SLOW", label: "Fast EMA < Slow EMA", defaultParams: { fast: 12, slow: 21 } },
   { kind: "HTF_CLOSE_ABOVE_KEY_LEVEL", label: "HTF Close > Key Resistance", defaultParams: { lookback: 20 } },
   { kind: "HTF_CLOSE_BELOW_KEY_LEVEL", label: "HTF Close < Key Support", defaultParams: { lookback: 20 } },
-  { kind: "PRICE_VS_VWAP", label: "Price vs Daily UTC VWAP", defaultParams: { side: "ABOVE" } },
+  { kind: "PRICE_VS_VWAP", label: "Price vs Daily UTC VWAP", defaultParams: { side: "ALIGNED" } },
   { kind: "ADX_TREND_STRENGTH", label: "ADX Trend Strength >=", defaultParams: { period: 14, min_adx: 20 } },
   { kind: "SUPERTREND_ALIGNED", label: "Supertrend Aligned", defaultParams: { period: 10, multiplier: 3.0 } },
-  { kind: "LIQUIDITY_SWEEP_RECLAIM", label: "Liquidity Sweep & Reclaim", defaultParams: { lookback: 20 } },
-  { kind: "FVG_IMBALANCE_FILL", label: "Fair Value Gap (FVG) Retest", defaultParams: { max_age_bars: 24 } },
   { kind: "BOLLINGER_SQUEEZE_BREAKOUT", label: "Bollinger Squeeze Breakout", defaultParams: { period: 20, max_bandwidth_pct: 6.0 } },
   { kind: "MACD_HISTOGRAM_BIAS", label: "MACD Histogram Momentum", defaultParams: { fast: 12, slow: 26, signal: 9 } },
   { kind: "RSI_RANGE", label: "RSI Bounded Zone", defaultParams: { min: 45, max: 72 } },
@@ -39,10 +54,22 @@ const CONDITION_CATALOG: { kind: string; label: string; defaultParams: Record<st
 
 type RunMode = "SINGLE" | "PORTFOLIO" | "SWEEP";
 
-export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: string }) {
+interface BacktestLabViewProps {
+  defaultSymbol: string;
+  incomingSpec?: StrategySpec | null;
+  onClearIncomingSpec?: () => void;
+  onPromotedToVault?: (spec: StrategySpec) => void;
+}
+
+export default function BacktestLabView({
+  defaultSymbol,
+  incomingSpec,
+  onClearIncomingSpec,
+  onPromotedToVault,
+}: BacktestLabViewProps) {
   const [presets, setPresets] = useState<StrategySpec[]>([]);
   const [prompt, setPrompt] = useState(
-    "Price trending above 12/21 EMA on 30m with a 4H close above key resistance level for continuation long trade on BTCUSDT"
+    "4h trend reversal once key level is reached/liquidity swept, then breaking opposite side market structure and retesting 12/21ema"
   );
   const [activeSpec, setActiveSpec] = useState<StrategySpec | null>(null);
   const [compilerNotes, setCompilerNotes] = useState<string[]>([]);
@@ -51,14 +78,14 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
   const [runMode, setRunMode] = useState<RunMode>("SINGLE");
   const [symbol, setSymbol] = useState(defaultSymbol || "BTCUSDT");
   const [portfolioSymbols, setPortfolioSymbols] = useState("BTCUSDT, ETHUSDT, SOLUSDT");
-  const [days, setDays] = useState(90);
+  const [days, setDays] = useState(180);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [capital, setCapital] = useState(10000);
 
   // Visual Rule Adder
-  const [newFilterKind, setNewFilterKind] = useState("PRICE_VS_VWAP");
-  const [newTriggerKind, setNewTriggerKind] = useState("LIQUIDITY_SWEEP_RECLAIM");
+  const [newFilterKind, setNewFilterKind] = useState("AVOID_RED_FOLDER_NEWS");
+  const [newTriggerKind, setNewTriggerKind] = useState("MARKET_STRUCTURE_BREAK");
 
   // 2D Parameter Sweep config
   const [xParam, setXParam] = useState<"stop_loss_value" | "ema_fast" | "tp1_rr" | "cooldown_bars">("stop_loss_value");
@@ -67,6 +94,9 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
   const [yValuesStr, setYValuesStr] = useState("1.2, 1.5, 2.0, 2.5");
 
   const [compiling, setCompiling] = useState(false);
+  const [autoFilling, setAutoFilling] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+  const [promoteBanner, setPromoteBanner] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<BacktestReport | null>(null);
   const [portfolioReport, setPortfolioReport] = useState<PortfolioBacktestReport | null>(null);
@@ -75,22 +105,42 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (defaultSymbol) setSymbol(defaultSymbol);
+  }, [defaultSymbol]);
+
+  useEffect(() => {
     apiFetch<{ strategies: StrategySpec[] }>("/api/strategies")
       .then((res) => {
         setPresets(res.strategies);
-        if (res.strategies.length > 0 && !activeSpec) {
-          setActiveSpec(res.strategies[0]);
+        if (res.strategies.length > 0 && !activeSpec && !incomingSpec) {
+          const first = res.strategies[0];
+          setActiveSpec(first);
+          if (first.natural_language_prompt) setPrompt(first.natural_language_prompt);
+          if (first.execution_timeframe === "4h") setDays(365);
         }
       })
       .catch(() => {});
-  }, [activeSpec]);
+  }, [activeSpec, incomingSpec]);
+
+  useEffect(() => {
+    if (incomingSpec) {
+      setActiveSpec(incomingSpec);
+      if (incomingSpec.natural_language_prompt) setPrompt(incomingSpec.natural_language_prompt);
+      if (incomingSpec.symbols?.length) setSymbol(incomingSpec.symbols[0]);
+      setDays(incomingSpec.execution_timeframe === "4h" ? 365 : incomingSpec.execution_timeframe === "1d" ? 730 : 180);
+      setCompilerNotes([`Loaded "${incomingSpec.name}" from System Builder Vault.`]);
+      onClearIncomingSpec?.();
+    }
+  }, [incomingSpec, onClearIncomingSpec]);
 
   async function handleCompile() {
     setCompiling(true);
     setError(null);
+    setPromoteBanner(null);
     try {
       const res = await apiFetch<{
         strategy: StrategySpec;
+        recommended_days?: number;
         compiler_used: string;
         audit_notes: string[];
       }>("/api/strategies/compile", {
@@ -100,12 +150,86 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
       setActiveSpec(res.strategy);
       setCompilerNotes(res.audit_notes);
       setCompilerUsed(res.compiler_used);
+      if (res.recommended_days) setDays(res.recommended_days);
       if (res.strategy.symbols.length > 0) setSymbol(res.strategy.symbols[0]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Compilation failed");
     } finally {
       setCompiling(false);
     }
+  }
+
+  async function handleAutoFillCriteria() {
+    if (!activeSpec) return;
+    setAutoFilling(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        strategy: StrategySpec;
+        recommended_days: number;
+        rationale: string[];
+      }>("/api/strategies/autofill", {
+        method: "POST",
+        body: JSON.stringify(activeSpec),
+      });
+      setActiveSpec(res.strategy);
+      setDays(res.recommended_days);
+      setCompilerNotes((prev) => [...res.rationale, ...prev.slice(0, 3)]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Auto-fill failed");
+    } finally {
+      setAutoFilling(false);
+    }
+  }
+
+  async function handlePromoteToVault(armInRadar: boolean) {
+    if (!activeSpec || !report) return;
+    setPromoting(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ strategy: StrategySpec }>("/api/strategies/promote", {
+        method: "POST",
+        body: JSON.stringify({
+          strategy: activeSpec,
+          run_id: report.run_id,
+          symbol: report.symbol,
+          window_days: days,
+          ev_r: report.expected_value_r,
+          profit_factor: report.profit_factor,
+          win_rate_pct: report.win_rate_pct,
+          max_drawdown_pct: report.max_drawdown_pct,
+          total_trades: report.total_trades,
+          ev_grade: report.ev_grade,
+          arm_in_radar: armInRadar,
+        }),
+      });
+      setActiveSpec(res.strategy);
+      setPromoteBanner(
+        armInRadar
+          ? `Promoted "${res.strategy.name}" (Grade ${report.ev_grade}, EV ${fmtR(report.expected_value_r)}) to System Vault & ARMED on Live Trigger Radar!`
+          : `Saved "${res.strategy.name}" to your System Builder Vault.`
+      );
+      onPromotedToVault?.(res.strategy);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to promote strategy");
+    } finally {
+      setPromoting(false);
+    }
+  }
+
+  function handleAutoRelaxStarvation() {
+    if (!activeSpec) return;
+    setActiveSpec({
+      ...activeSpec,
+      direction: "BOTH",
+      trigger_logic: activeSpec.entry_triggers.length >= 2 ? "SEQUENCE" : activeSpec.trigger_logic,
+      sequence_window_bars: Math.max(activeSpec.sequence_window_bars || 12, 16),
+      cooldown_bars: Math.min(activeSpec.cooldown_bars, 3),
+    });
+    setDays((d) => Math.max(d, activeSpec.execution_timeframe === "4h" ? 365 : 180));
+    setCompilerNotes([
+      "Auto-Relaxed starvation bottlenecks: Direction -> BOTH, Trigger Logic -> SEQUENCE (16-bar window), Cooldown <= 3 bars, expanded lookback window. Re-run backtest now.",
+    ]);
   }
 
   function addCondition(target: "trend_filters" | "entry_triggers", kind: string) {
@@ -354,17 +478,47 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                 {/* Entry Triggers */}
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px", flexWrap: "wrap", gap: "6px" }}>
-                    <span className="field-label">Entry Activation Triggers ({activeSpec.entry_triggers.length})</span>
-                    <div style={{ display: "flex", gap: "5px", alignItems: "center" }}>
+                    <span className="field-label">
+                      {activeSpec.trigger_logic === "SEQUENCE"
+                        ? `Sequential Causal Stages (${activeSpec.entry_triggers.length} · ${activeSpec.sequence_window_bars ?? 12}b window)`
+                        : `Entry Activation Triggers (${activeSpec.entry_triggers.length})`}
+                    </span>
+                    <div style={{ display: "flex", gap: "5px", alignItems: "center", flexWrap: "wrap" }}>
                       <select
+                        id="select-trigger-logic"
                         className="select mono"
                         style={{ width: "auto", padding: "3px 6px", fontSize: "11px" }}
                         value={activeSpec.trigger_logic}
-                        onChange={(e) => setActiveSpec({ ...activeSpec, trigger_logic: e.target.value as "AND" | "OR" })}
+                        onChange={(e) =>
+                          setActiveSpec({
+                            ...activeSpec,
+                            trigger_logic: e.target.value as "AND" | "OR" | "SEQUENCE",
+                          })
+                        }
                       >
-                        <option value="AND">Logic: ALL (AND)</option>
+                        <option value="SEQUENCE">Logic: SEQUENCE (Ordered Stages)</option>
+                        <option value="AND">Logic: ALL (Same Bar AND)</option>
                         <option value="OR">Logic: ANY (OR)</option>
                       </select>
+                      {activeSpec.trigger_logic === "SEQUENCE" && (
+                        <label className="mono" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px" }}>
+                          <span className="text-muted">Win:</span>
+                          <input
+                            type="number"
+                            min={2}
+                            max={96}
+                            className="input mono"
+                            style={{ width: "52px", padding: "2px 5px", fontSize: "11px" }}
+                            value={activeSpec.sequence_window_bars ?? 12}
+                            onChange={(e) =>
+                              setActiveSpec({
+                                ...activeSpec,
+                                sequence_window_bars: Math.max(2, Number(e.target.value) || 12),
+                              })
+                            }
+                          />
+                        </label>
+                      )}
                       <select
                         className="select"
                         style={{ width: "auto", maxWidth: "185px", padding: "3px 6px", fontSize: "11px" }}
@@ -376,14 +530,19 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                         ))}
                       </select>
                       <button id="btn-add-trigger" className="btn btn-sm" type="button" onClick={() => addCondition("entry_triggers", newTriggerKind)}>
-                        <Plus size={11} /> Trigger
+                        <Plus size={11} /> Stage
                       </button>
                     </div>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
                     {activeSpec.entry_triggers.map((cond, idx) => (
                       <div key={idx} className="hw-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", padding: "7px 10px" }}>
-                        <span className="badge amber mono">{cond.kind}</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          {activeSpec.trigger_logic === "SEQUENCE" && (
+                            <span className="badge mono" style={{ fontSize: "10px" }}>S{idx + 1}</span>
+                          )}
+                          <span className="badge amber mono">{cond.kind}</span>
+                        </div>
                         <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                           {Object.entries(cond.params).map(([pk, pv]) => (
                             <label key={pk} className="mono" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px" }}>
@@ -415,11 +574,23 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
             <span className="panel-title">
               <Sliders size={13} /> 2. Execution, Risk, Trailing &amp; Simulation Criteria
             </span>
-            {activeSpec && (
-              <span className={`badge mono ${activeSpec.direction === "LONG" ? "bull" : "bear"}`}>
-                {activeSpec.direction} · {activeSpec.execution_timeframe}/{activeSpec.htf_timeframe}
-              </span>
-            )}
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              <button
+                id="btn-autofill-criteria"
+                className="btn btn-sm btn-primary"
+                type="button"
+                onClick={handleAutoFillCriteria}
+                disabled={autoFilling || !activeSpec}
+                title="Automatically populate SL, TP ladder, trailing stop, cooldown, and lookback window based on your strategy style & timeframe"
+              >
+                <Wand2 size={11} /> {autoFilling ? "Auto-Filling..." : "Auto-Fill from Strategy"}
+              </button>
+              {activeSpec && (
+                <span className={`badge mono ${activeSpec.direction === "LONG" ? "bull" : activeSpec.direction === "SHORT" ? "bear" : "cyan"}`}>
+                  {activeSpec.direction} · {activeSpec.execution_timeframe}/{activeSpec.htf_timeframe}
+                </span>
+              )}
+            </div>
           </div>
 
           {activeSpec && (
@@ -429,22 +600,25 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                 <div className="field-group">
                   <label className="field-label">Direction</label>
                   <select
+                    id="select-direction"
                     className="select mono"
                     value={activeSpec.direction}
                     onChange={(e) => setActiveSpec({ ...activeSpec, direction: e.target.value as Direction })}
                   >
-                    <option value="LONG">LONG</option>
-                    <option value="SHORT">SHORT</option>
+                    <option value="BOTH">BOTH (Long + Short)</option>
+                    <option value="LONG">LONG Only</option>
+                    <option value="SHORT">SHORT Only</option>
                   </select>
                 </div>
                 <div className="field-group">
                   <label className="field-label">Exec TF</label>
                   <select
+                    id="select-exec-tf"
                     className="select mono"
                     value={activeSpec.execution_timeframe}
                     onChange={(e) => setActiveSpec({ ...activeSpec, execution_timeframe: e.target.value as Timeframe })}
                   >
-                    {(["5m", "15m", "30m", "1h", "4h"] as Timeframe[]).map((tf) => (
+                    {(["5m", "15m", "30m", "1h", "2h", "4h", "1d"] as Timeframe[]).map((tf) => (
                       <option key={tf} value={tf}>{tf}</option>
                     ))}
                   </select>
@@ -452,6 +626,7 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                 <div className="field-group">
                   <label className="field-label">HTF Context</label>
                   <select
+                    id="select-htf-tf"
                     className="select mono"
                     value={activeSpec.htf_timeframe}
                     onChange={(e) => setActiveSpec({ ...activeSpec, htf_timeframe: e.target.value as Timeframe })}
@@ -652,6 +827,7 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                     <option value={90}>90 Days</option>
                     <option value={180}>180 Days</option>
                     <option value={365}>365 Days</option>
+                    <option value={730}>730 Days (2 Yr)</option>
                   </select>
                 </div>
 
@@ -851,6 +1027,71 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
       {/* Mode 1 Output: Single-Pair Deep Backtest Report */}
       {runMode === "SINGLE" && report && (
         <>
+          {/* Promote Validated Strategy -> Vault -> Trigger Radar Action Bar */}
+          <div
+            className="panel"
+            style={{
+              padding: "10px 14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+              flexWrap: "wrap",
+              borderLeft: "3px solid var(--metal-accent-strong)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <strong style={{ fontSize: "12.5px" }}>{report.strategy.name}</strong>
+              <span className="badge mono">
+                {report.strategy.direction} · {report.execution_timeframe}/{report.htf_timeframe} · {report.strategy.trigger_logic}
+              </span>
+              {report.direction_breakdown &&
+                Object.entries(report.direction_breakdown).map(([side, st]) => (
+                  <span key={side} className={`badge mono ${side === "LONG" ? "bull" : "bear"}`}>
+                    {side}: {st.trades}t · WR {st.win_rate_pct}% · EV {fmtR(st.ev_r)}
+                  </span>
+                ))}
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                id="btn-promote-vault-only"
+                className="btn btn-sm"
+                onClick={() => handlePromoteToVault(false)}
+                disabled={promoting}
+              >
+                <BookmarkPlus size={12} /> Save to System Vault
+              </button>
+              <button
+                id="btn-promote-vault-and-arm"
+                className="btn btn-sm btn-bull"
+                onClick={() => handlePromoteToVault(true)}
+                disabled={promoting}
+              >
+                <CheckCircle2 size={12} /> {promoting ? "Promoting..." : "Promote to Vault & Arm Radar"}
+              </button>
+            </div>
+          </div>
+
+          {promoteBanner && (
+            <div className="panel" style={{ padding: "9px 14px", borderLeft: "3px solid var(--bull)" }}>
+              <span className="text-bull" style={{ fontWeight: 600 }}>{promoteBanner}</span>
+            </div>
+          )}
+
+          {report.starvation_diagnosis && (
+            <div
+              className="alert-banner"
+              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}
+            >
+              <div>
+                <strong>Trade Starvation Diagnostics:</strong> {report.starvation_diagnosis}
+              </div>
+              <button id="btn-auto-relax" className="btn btn-sm btn-amber" onClick={handleAutoRelaxStarvation}>
+                <Wand2 size={11} /> Auto-Relax Bottleneck
+              </button>
+            </div>
+          )}
+
           {report.warnings.length > 0 && (
             <div className="alert-banner">
               <strong>Quant Audit Warnings:</strong> {report.warnings.join(" ")}
@@ -915,7 +1156,7 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
 
             <section className="panel">
               <div className="panel-header">
-                <span className="panel-title">Walk-Forward OOS &amp; Monte Carlo Stress Test</span>
+                <span className="panel-title">Walk-Forward OOS, Monte Carlo &amp; Signal Funnel</span>
               </div>
               <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 {report.walk_forward ? (
@@ -951,6 +1192,28 @@ export default function BacktestLabView({ defaultSymbol }: { defaultSymbol: stri
                       <div className="text-muted">P95 Max DD</div>
                       <strong className="text-bear">-{report.monte_carlo.p95_max_drawdown_pct}%</strong>
                     </div>
+                  </div>
+                )}
+
+                {report.funnel_diagnostics && report.funnel_diagnostics.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", borderTop: "1px solid var(--border-subtle)" }}>
+                    <span className="field-label">Causal Signal Funnel (Bars Passing Each Gate)</span>
+                    {report.funnel_diagnostics.map((st, idx) => (
+                      <div key={idx} className="funnel-row mono">
+                        <span className="text-secondary" title={st.kind} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {st.stage_name}
+                        </span>
+                        <div className="funnel-track">
+                          <div
+                            className={`funnel-fill ${st.side === "LONG" ? "bull" : st.side === "SHORT" ? "bear" : ""}`}
+                            style={{ width: `${Math.max(2, Math.min(100, st.pct_of_bars))}%` }}
+                          />
+                        </div>
+                        <span style={{ textAlign: "right", fontSize: "11px" }}>
+                          {st.bars_passed} ({st.pct_of_bars}%)
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
 

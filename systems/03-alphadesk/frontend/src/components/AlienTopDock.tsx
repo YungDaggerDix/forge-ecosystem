@@ -9,10 +9,12 @@ import {
   Command,
   FlaskConical,
   Globe2,
+  Layers,
   Pin,
   PinOff,
   Plus,
   Radar,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import type { AlienTheme, DeskKind, HealthSnapshot } from "@/lib/types";
@@ -27,10 +29,12 @@ export interface WorkspaceTab {
 const DESK_CATALOG: { kind: DeskKind; label: string; short: string; shortcut: string; icon: React.ReactNode }[] = [
   { kind: "watchlist", label: "Watchlist & Chart", short: "Chart Desk", shortcut: "Alt+1", icon: <CandlestickChart size={13} /> },
   { kind: "backtest", label: "Advanced Backtest Lab", short: "Backtest Lab", shortcut: "Alt+2", icon: <FlaskConical size={13} /> },
-  { kind: "macro", label: "ForexFactory & Trade Estimator", short: "Macro & News", shortcut: "Alt+3", icon: <Globe2 size={13} /> },
-  { kind: "scanner", label: "Live Trigger Radar", short: "Trigger Radar", shortcut: "Alt+4", icon: <Radar size={13} /> },
-  { kind: "journal", label: "Missed-Trade Journal", short: "Journal", shortcut: "Alt+5", icon: <BookOpenCheck size={13} /> },
-  { kind: "consultant", label: "AI Consultant & GPU Ops", short: "AI & 5060Ti", shortcut: "Alt+6", icon: <Brain size={13} /> },
+  { kind: "builder", label: "System Builder & Vault", short: "System Vault", shortcut: "Alt+3", icon: <Layers size={13} /> },
+  { kind: "screener", label: "Multi-TF Market Screener", short: "Screener", shortcut: "Alt+4", icon: <SlidersHorizontal size={13} /> },
+  { kind: "macro", label: "ForexFactory & Trade Estimator", short: "Macro & News", shortcut: "Alt+5", icon: <Globe2 size={13} /> },
+  { kind: "scanner", label: "Live Trigger Radar", short: "Trigger Radar", shortcut: "Alt+6", icon: <Radar size={13} /> },
+  { kind: "journal", label: "Missed-Trade Journal", short: "Journal", shortcut: "Alt+7", icon: <BookOpenCheck size={13} /> },
+  { kind: "consultant", label: "AI Consultant & GPU Ops", short: "AI & 5060Ti", shortcut: "Alt+8", icon: <Brain size={13} /> },
 ];
 
 export function deskIcon(kind: DeskKind) {
@@ -85,7 +89,7 @@ export default function AlienTopDock({
       } else if (e.key === "Escape") {
         setPaletteOpen(false);
         setShowAddMenu(false);
-      } else if (e.altKey && e.key >= "1" && e.key <= "6") {
+      } else if (e.altKey && e.key >= "1" && e.key <= "8") {
         const idx = Number(e.key) - 1;
         if (tabs[idx]) {
           e.preventDefault();

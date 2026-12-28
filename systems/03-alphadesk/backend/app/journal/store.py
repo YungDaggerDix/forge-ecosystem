@@ -289,6 +289,18 @@ class AlphaDeskStore:
             self._flush_json()
             return spec
 
+    def delete_strategy(self, strategy_id: str) -> bool:
+        if self._use_sqlite:
+            with self._connect() as conn:
+                cur = conn.execute("DELETE FROM strategies WHERE strategy_id = ?", (strategy_id,))
+                return cur.rowcount > 0
+        with self._lock:
+            if strategy_id in self._state["strategies"]:
+                del self._state["strategies"][strategy_id]
+                self._flush_json()
+                return True
+            return False
+
     # --- Trader Profile ---
     def get_profile(self, profile_id: str = "default") -> TraderProfile:
         if self._use_sqlite:

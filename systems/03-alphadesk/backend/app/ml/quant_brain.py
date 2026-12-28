@@ -335,6 +335,86 @@ class QuantMLBrain:
             pickle.dump({"model": self.model, "status": self.status.model_dump()}, fh)
         return self.status
 
+    def _raw_directional_score(
+        self,
+        sub_ltf: pl.DataFrame,
+        htf_df: pl.DataFrame | None,
+        direction: str,
+    ) -> float:
+        """Compute raw causal setup probability (0.05 - 0.95) for a single direction."""
+        X = build_causal_feature_matrix(sub_ltf, htf_df, direction=direction)
+        row = X[-1:]
+
+        if self.model is not None:
+            try:
+                prob = float(self.model.predict_proba(row)[0, 1])
+                return max(0.05, min(0.95, prob))
+            except Exception:
+                pass
+
+        # Continuous multi-factor causal directional prior (never collapses to flat 51.3/51.3!)
+        # Feature indices from FEATURE_NAMES:
+        # 0: ret_1, 1: ret_3, 2: ret_6, 5: dist_ema12, 6: dist_ema21, 8: ema12_21_spread,
+        # 11: rsi14_centered, 13: atr_pct, 16: dist_htf_res, 17: dist_htf_sup, 18: eff20
+        ret3 = float(row[0, 1])
+        ret6 = float(row[0, 2])
+        dist_ema12 = float(row[0, 5])
+        dist_ema21 = float(row[0, 6])
+        ema_spread = float(row[0, 8])
+        rsi_centered = float(row[0, 11])
+        eff20 = float(row[0, 18]) if row.shape[1] > 18 else 0.2
+
+        # Compute signed bull edge score in [-1.5, +1.5]
+        bull_signal = (
+            float(np.tanh(dist_ema12 * 85.0)) * 0.34
+            + float(np.tanh(ema_spread * 110.0)) * 0.28
+            + float(np.tanh(dist_ema21 * 60.0)) * 0.14
+            + float(np.tanh((ret3 + ret6) * 45.0)) * 0.14
+            + float(np.tanh(rsi_centered * 2.2)) * 0.10
+        )
+        # Scale gently by trend efficiency (chop compresses conviction toward 50/50)
+        eff_scale = 0.65 + min(0.75, max(0.0, eff20) * 1.4)
+        signed = bull_signal * eff_scale if direction == "LONG" else -bull_signal * eff_scale
+        prob = 1.0 / (1.0 + float(np.exp(-signed * 2.1)))
+        return max(0.08, min(0.92, prob))
+
+    def predict_directional_split(
+        self,
+        ltf_df: pl.DataFrame,
+        htf_df: pl.DataFrame | None,
+        bar_idx: int,
+    ) -> dict[str, float | str]:
+        """Return strictly complementary LONG vs SHORT probabilities summing to EXACTLY 100.0%."""
+        if bar_idx < 0 or bar_idx >= ltf_df.height:
+            return {
+                "long_ratio_pct": 50.0,
+                "short_ratio_pct": 50.0,
+                "ml_long_confidence": 0.5,
+                "ml_short_confidence": 0.5,
+                "conviction_pct": 0.0,
+                "bias_label": "NEUTRAL",
+            }
+        sub_ltf = ltf_df.slice(0, bar_idx + 1)
+        raw_long = self._raw_directional_score(sub_ltf, htf_df, "LONG")
+        raw_short = self._raw_directional_score(sub_ltf, htf_df, "SHORT")
+
+        denom = max(raw_long + raw_short, 1e-9)
+        long_pct = round(max(1.0, min(99.0, (raw_long / denom) * 100.0)), 1)
+        short_pct = round(100.0 - long_pct, 1)  # Exact 100.0% invariant
+        long_frac = round(long_pct / 100.0, 4)
+        short_frac = round(1.0 - long_frac, 4)
+        conviction = round(abs(long_pct - 50.0) * 2.0, 1)
+        bias_label = "LONG" if long_pct >= 53.0 else ("SHORT" if short_pct >= 53.0 else "NEUTRAL")
+
+        return {
+            "long_ratio_pct": long_pct,
+            "short_ratio_pct": short_pct,
+            "ml_long_confidence": long_frac,
+            "ml_short_confidence": short_frac,
+            "conviction_pct": conviction,
+            "bias_label": bias_label,
+        }
+
     def predict_bar_confidence(
         self,
         ltf_df: pl.DataFrame,
@@ -342,26 +422,10 @@ class QuantMLBrain:
         bar_idx: int,
         direction: str = "LONG",
     ) -> float:
-        """Return calibrated setup quality probability (0.0 - 1.0) for a specific bar."""
-        if bar_idx < 0 or bar_idx >= ltf_df.height:
-            return 0.50
-        # Compute causal features ONLY up to bar_idx so prediction can never peek future rows
-        sub_ltf = ltf_df.slice(0, bar_idx + 1)
-        X = build_causal_feature_matrix(sub_ltf, htf_df, direction=direction)
-        row = X[-1:]
-
-        if self.model is not None:
-            try:
-                prob = float(self.model.predict_proba(row)[0, 1])
-                return round(max(0.05, min(0.95, prob)), 4)
-            except Exception:
-                pass
-
-        # Clean calibrated structural prior when model hasn't been trained yet
-        dist_ema12 = float(row[0, 5])
-        ema_spread = float(row[0, 8])
-        eff20 = float(row[0, 17])
-        sign = 1.0 if direction == "LONG" else -1.0
-        alignment_bonus = 0.08 if (sign * dist_ema12 > 0 and sign * ema_spread > 0) else -0.06
-        trend_bonus = min(0.12, eff20 * 0.22)
-        return round(max(0.25, min(0.82, 0.52 + alignment_bonus + trend_bonus)), 4)
+        """Return calibrated directional probability (0.0 - 1.0) strictly normalized against the opposite side."""
+        split = self.predict_directional_split(ltf_df, htf_df, bar_idx)
+        if direction == "SHORT":
+            return float(split["ml_short_confidence"])
+        if direction == "BOTH":
+            return float(max(split["ml_long_confidence"], split["ml_short_confidence"]))
+        return float(split["ml_long_confidence"])

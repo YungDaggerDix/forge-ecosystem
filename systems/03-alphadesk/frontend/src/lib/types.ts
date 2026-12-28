@@ -1,5 +1,6 @@
 export type Timeframe = "1m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "1d";
-export type Direction = "LONG" | "SHORT";
+export type Direction = "LONG" | "SHORT" | "BOTH";
+export type TradeDirection = "LONG" | "SHORT";
 export type MarketRegime = "TRENDING_UP" | "TRENDING_DOWN" | "RANGING" | "HIGH_VOL_CHOP" | "UNKNOWN";
 export type TradeStatus =
   | "ALERTED"
@@ -22,7 +23,15 @@ export type SkipReason =
   | "other";
 
 export type AlienTheme = "obsidian-silver" | "obsidian-gold";
-export type DeskKind = "watchlist" | "backtest" | "macro" | "scanner" | "journal" | "consultant";
+export type DeskKind =
+  | "watchlist"
+  | "backtest"
+  | "builder"
+  | "screener"
+  | "macro"
+  | "scanner"
+  | "journal"
+  | "consultant";
 
 export interface WatchlistItem {
   symbol: string;
@@ -66,14 +75,56 @@ export interface MarketCandlesResponse {
   regime: MarketRegime;
   ml_long_confidence: number;
   ml_short_confidence: number;
+  long_ratio_pct?: number;
+  short_ratio_pct?: number;
+  conviction_pct?: number;
+  bias_label?: "LONG" | "SHORT" | "NEUTRAL";
   key_levels: KeyLevel[];
   candles: CandlePoint[];
+}
+
+export interface ScreenerRow {
+  symbol: string;
+  group_name: string;
+  last_price: number;
+  change_24h_pct: number | null;
+  funding_rate_pct: number | null;
+  volume_24h_usd: number | null;
+  timeframe: Timeframe;
+  htf_timeframe: Timeframe;
+  ltf_bias: "BULLISH" | "BEARISH" | "NEUTRAL";
+  htf_bias: "BULLISH" | "BEARISH" | "NEUTRAL";
+  regime: MarketRegime;
+  rsi14: number;
+  atr_pct: number;
+  long_ratio_pct: number;
+  short_ratio_pct: number;
+  conviction_pct: number;
+  recent_sweep: "BULL" | "BEAR" | "NONE";
+  recent_choch: "BULL" | "BEAR" | "NONE";
+  reversal_signal: "BULL_REVERSAL_ARMED" | "BEAR_REVERSAL_ARMED" | "LIQUIDITY_SWEPT" | "STRUCTURE_BROKEN" | "NEUTRAL";
 }
 
 export interface IndicatorCondition {
   kind: string;
   timeframe: Timeframe;
   params: Record<string, number | string>;
+}
+
+export interface StrategyVaultMeta {
+  in_vault: boolean;
+  active_in_radar: boolean;
+  promoted_from_run_id?: string | null;
+  promoted_at?: string | null;
+  verified_symbol?: string | null;
+  verified_window_days?: number | null;
+  verified_ev_r?: number | null;
+  verified_pf?: number | null;
+  verified_win_rate_pct?: number | null;
+  verified_max_dd_pct?: number | null;
+  verified_trades?: number | null;
+  verified_grade?: string | null;
+  tags: string[];
 }
 
 export interface StrategySpec {
@@ -86,7 +137,10 @@ export interface StrategySpec {
   execution_timeframe: Timeframe;
   htf_timeframe: Timeframe;
   filter_logic: "AND" | "OR";
-  trigger_logic: "AND" | "OR";
+  trigger_logic: "AND" | "OR" | "SEQUENCE";
+  sequence_window_bars: number;
+  strategy_archetype?: string | null;
+  auto_fill_rationale?: string[];
   entry_order_type: "MARKET_NEXT_OPEN" | "LIMIT_PULLBACK_EMA" | "LIMIT_ATR_OFFSET" | "STOP_BREAKOUT";
   entry_limit_offset_atr: number;
   entry_limit_expiry_bars: number;
@@ -115,12 +169,21 @@ export interface StrategySpec {
     funding_bps_per_8h: number;
   };
   cooldown_bars: number;
+  vault_meta?: StrategyVaultMeta;
+}
+
+export interface FunnelStageStat {
+  stage_name: string;
+  kind: string;
+  side: "LONG" | "SHORT" | "SHARED";
+  bars_passed: number;
+  pct_of_bars: number;
 }
 
 export interface SimulatedTrade {
   trade_index: number;
   symbol: string;
-  direction: Direction;
+  direction: TradeDirection;
   entry_time_ms: number;
   exit_time_ms: number;
   entry_price: number;
@@ -186,6 +249,9 @@ export interface BacktestReport {
   equity_curve: { timestamp: number; equity: number; drawdown_pct: number }[];
   trades: SimulatedTrade[];
   regime_breakdown: Record<string, { trades: number; win_rate_pct: number; ev_r: number; total_r: number }>;
+  direction_breakdown?: Record<string, { trades: number; win_rate_pct: number; ev_r: number; total_r: number }>;
+  funnel_diagnostics?: FunnelStageStat[];
+  starvation_diagnosis?: string | null;
 }
 
 export interface PortfolioBacktestReport {
@@ -330,8 +396,11 @@ export interface RadarRow {
   strategy_id: string;
   strategy_name: string;
   direction: Direction;
+  active_side?: TradeDirection;
   timeframe: Timeframe;
   htf_timeframe: Timeframe;
+  trigger_logic?: "AND" | "OR" | "SEQUENCE";
+  stage_badge?: string | null;
   last_price: number;
   ema_fast: number;
   ema_slow: number;
@@ -339,7 +408,11 @@ export interface RadarRow {
   distance_to_key_pct: number | null;
   regime: MarketRegime;
   ml_confidence: number;
+  long_ratio_pct?: number;
+  short_ratio_pct?: number;
+  conviction_pct?: number;
   backtest_ev_r: number;
+  backtest_trades?: number;
   readiness: "TRIGGERED" | "ARMED_WATCH" | "MONITORING";
   checklist: { label: string; met: boolean; detail: string }[];
 }

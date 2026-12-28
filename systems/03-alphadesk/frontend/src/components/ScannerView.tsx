@@ -2,10 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Bell, CheckCircle2, Clock, Radar, Save, ShieldAlert } from "lucide-react";
+import DirectionalRatioBar from "@/components/DirectionalRatioBar";
 import { apiFetch, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
 import type { RadarRow, SkipReason, StrategySpec, TradeSetupAlert, TraderProfile, TradeStatus } from "@/lib/types";
 
-export default function ScannerView({ onJournalChanged }: { onJournalChanged?: () => void }) {
+export default function ScannerView({
+  onJournalChanged,
+  vaultRevision = 0,
+}: {
+  onJournalChanged?: () => void;
+  vaultRevision?: number;
+}) {
   const [profile, setProfile] = useState<TraderProfile | null>(null);
   const [strategies, setStrategies] = useState<StrategySpec[]>([]);
   const [radar, setRadar] = useState<RadarRow[]>([]);
@@ -34,7 +41,7 @@ export default function ScannerView({ onJournalChanged }: { onJournalChanged?: (
 
   useEffect(() => {
     loadInitial();
-  }, [loadInitial]);
+  }, [loadInitial, vaultRevision]);
 
   async function handleSaveProfile() {
     if (!profile) return;
@@ -178,20 +185,30 @@ export default function ScannerView({ onJournalChanged }: { onJournalChanged?: (
                 onChange={(e) => setProfile({ ...profile, risk_per_trade_pct: Number(e.target.value) })}
               />
             </div>
-            <div className="field-group">
-              <label className="field-label" htmlFor="prof-strat">Primary Strategy</label>
-              <select
-                id="prof-strat"
-                className="select"
-                value={profile.active_strategy_ids[0] || ""}
-                onChange={(e) => setProfile({ ...profile, active_strategy_ids: [e.target.value] })}
-              >
-                {strategies.map((s) => (
-                  <option key={s.strategy_id} value={s.strategy_id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+            <div className="field-group" style={{ gridColumn: "span 2" }}>
+              <label className="field-label">Armed Vaulted Strategies ({profile.active_strategy_ids.length} Active)</label>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", paddingTop: "4px" }}>
+                {strategies.map((s) => {
+                  const armed = profile.active_strategy_ids.includes(s.strategy_id) || Boolean(s.vault_meta?.active_in_radar);
+                  return (
+                    <button
+                      key={s.strategy_id}
+                      type="button"
+                      className={`btn btn-sm mono ${armed ? "btn-bull" : ""}`}
+                      onClick={async () => {
+                        await apiFetch(`/api/strategies/${encodeURIComponent(s.strategy_id)}/radar`, {
+                          method: "PATCH",
+                          body: JSON.stringify({ active_in_radar: !armed }),
+                        });
+                        await loadInitial();
+                      }}
+                    >
+                      {armed ? "● " : "○ "}
+                      {s.name.slice(0, 32)} ({s.execution_timeframe} · {s.direction})
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </section>
@@ -205,31 +222,43 @@ export default function ScannerView({ onJournalChanged }: { onJournalChanged?: (
           </div>
           <div
             className="panel-body"
-            style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "12px" }}
+            style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "12px" }}
           >
             {radar.map((row) => (
               <div key={`${row.symbol}-${row.strategy_id}`} className="hw-card" style={{ padding: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                   <div>
                     <strong className="mono" style={{ fontSize: "14px" }}>{row.symbol}</strong>
                     <span className="text-muted mono" style={{ marginLeft: "6px", fontSize: "11.5px" }}>
-                      {row.timeframe}/{row.htf_timeframe}
+                      {row.timeframe}/{row.htf_timeframe} · {row.direction}
                     </span>
                   </div>
-                  <span
-                    className={`badge ${
-                      row.readiness === "TRIGGERED" ? "bull" : row.readiness === "ARMED_WATCH" ? "amber" : ""
-                    }`}
-                  >
-                    {row.readiness}
-                  </span>
+                  <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                    {row.stage_badge && <span className="badge cyan mono">{row.stage_badge}</span>}
+                    <span
+                      className={`badge ${
+                        row.readiness === "TRIGGERED" ? "bull" : row.readiness === "ARMED_WATCH" ? "amber" : ""
+                      }`}
+                    >
+                      {row.readiness}
+                    </span>
+                  </div>
                 </div>
+                <div className="text-muted" style={{ fontSize: "11px" }}>{row.strategy_name}</div>
                 <div className="mono" style={{ fontSize: "12px", display: "flex", justifyContent: "space-between" }}>
                   <span>Price {fmtPrice(row.last_price)}</span>
                   <span className={row.backtest_ev_r >= 0 ? "text-bull" : "text-bear"}>
-                    60d EV {fmtR(row.backtest_ev_r)}
+                    Rolling EV {fmtR(row.backtest_ev_r)} {row.backtest_trades !== undefined ? `(${row.backtest_trades}t)` : ""}
                   </span>
                 </div>
+                {row.long_ratio_pct !== undefined && row.short_ratio_pct !== undefined && (
+                  <DirectionalRatioBar
+                    longValue={row.long_ratio_pct}
+                    shortValue={row.short_ratio_pct}
+                    convictionPct={row.conviction_pct}
+                    compact
+                  />
+                )}
                 <div style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "11.5px" }}>
                   {row.checklist.map((chk, idx) => (
                     <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "6px" }}>

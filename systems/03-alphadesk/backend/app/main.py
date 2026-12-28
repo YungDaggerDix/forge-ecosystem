@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -23,10 +24,14 @@ from app.news.impact_estimator import TradeImpactEstimatorService
 from app.scanner.live_scanner import LiveSetupScanner
 from app.strategy.indicators import (
     classify_regime_series,
+    compute_atr,
     compute_ema,
+    compute_rsi,
+    detect_causal_liquidity_sweeps,
+    detect_causal_market_structure_break,
     extract_recent_confirmed_levels,
 )
-from app.strategy.nl_compiler import compile_natural_language_strategy
+from app.strategy.nl_compiler import autofill_execution_criteria, compile_natural_language_strategy
 from packages.shared_llm.router import MeshGPURouter
 from packages.shared_schemas.alphadesk import (
     BacktestRequest,
@@ -37,6 +42,7 @@ from packages.shared_schemas.alphadesk import (
     ParameterSweepRequest,
     PortfolioBacktestRequest,
     StrategySpec,
+    StrategyVaultMeta,
     Timeframe,
     TradeSetupAlert,
     TraderProfile,
@@ -45,13 +51,13 @@ from packages.shared_schemas.alphadesk import (
 
 
 app = FastAPI(
-    title="AlphaDesk Quant v2 API",
+    title="AlphaDesk Quant v3 API",
     description=(
-        "Free & Open-Source Institutional Crypto Quant Terminal: ForexFactory Macro & Crypto News Intelligence, "
-        "Anti-Lookahead Multi-Criteria Backtester, Portfolio & Parameter Sweep Engine, Live Trigger Scanner, "
-        "Missed-Trade Journal & Dual-Brain AI Consultant."
+        "Free & Open-Source Institutional Crypto Quant Terminal: Bidirectional Causal Sequence Backtester, "
+        "System Builder Vault, Live Multi-Stage Trigger Radar, Multi-TF Screener, ForexFactory Macro & "
+        "Trade Outcome Estimator, Missed-Trade Journal & Dual-Brain AI Consultant."
     ),
-    version="0.2.0",
+    version="0.3.0",
 )
 
 app.add_middleware(
@@ -79,6 +85,26 @@ class CompilePromptRequest(BaseModel):
     default_symbol: str = "BTCUSDT"
 
 
+class PromoteStrategyRequest(BaseModel):
+    strategy: StrategySpec
+    run_id: str | None = None
+    symbol: str | None = None
+    window_days: int | None = None
+    ev_r: float | None = None
+    profit_factor: float | None = None
+    win_rate_pct: float | None = None
+    max_drawdown_pct: float | None = None
+    total_trades: int | None = None
+    ev_grade: str | None = None
+    arm_in_radar: bool = True
+    tags: list[str] = []
+
+
+class ArmRadarRequest(BaseModel):
+    active_in_radar: bool
+    symbols: list[str] | None = None
+
+
 class TrainMLRequest(BaseModel):
     symbols: list[str] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
     timeframe: Timeframe = "30m"
@@ -96,7 +122,7 @@ async def health() -> dict[str, Any]:
     next_red = await news_aggregator.get_next_high_impact_event()
     return {
         "status": "ok",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "env": settings.env,
         "live_execution_enabled": settings.live_execution_enabled,
@@ -159,7 +185,7 @@ async def estimate_trade_outcome(req: ManualTradeEvalRequest) -> dict[str, Any]:
     return est.model_dump(mode="json")
 
 
-# --- Watchlist & Live Market Data ---
+# --- Watchlist, Live Market Data & Multi-TF Screener ---
 @app.get("/api/watchlist")
 async def get_watchlist() -> dict[str, Any]:
     items = store.list_watchlist()
@@ -251,8 +277,7 @@ async def get_market_candles(
             }
         )
 
-    ml_long = ml_brain.predict_bar_confidence(ltf_df, htf_df, ltf_df.height - 1, "LONG")
-    ml_short = ml_brain.predict_bar_confidence(ltf_df, htf_df, ltf_df.height - 1, "SHORT")
+    split = ml_brain.predict_directional_split(ltf_df, htf_df, ltf_df.height - 1)
 
     return {
         "symbol": symbol.upper(),
@@ -260,14 +285,109 @@ async def get_market_candles(
         "htf_timeframe": htf_timeframe,
         "source": src,
         "regime": regimes[-1] if regimes else "UNKNOWN",
-        "ml_long_confidence": ml_long,
-        "ml_short_confidence": ml_short,
+        "ml_long_confidence": split["ml_long_confidence"],
+        "ml_short_confidence": split["ml_short_confidence"],
+        "long_ratio_pct": split["long_ratio_pct"],
+        "short_ratio_pct": split["short_ratio_pct"],
+        "conviction_pct": split["conviction_pct"],
+        "bias_label": split["bias_label"],
         "key_levels": key_levels,
         "candles": candles,
     }
 
 
-# --- Strategies & Natural-Language Compiler ---
+@app.get("/api/market/screener")
+async def get_market_screener(
+    timeframe: Timeframe = Query(default="4h"),
+) -> dict[str, Any]:
+    """Multi-pair Confluence Screener scanning watchlist coins for EMA bias, 100% ML ratio, Liquidity Sweeps & CHoCH."""
+    items = store.list_watchlist()
+    symbols = [it.symbol for it in items]
+    tickers = await lakehouse.client.fetch_live_tickers(symbols)
+    htf_tf: Timeframe = "1d" if timeframe in ("4h", "1d") else "4h"
+    days_win = 90 if timeframe in ("4h", "1d") else 30
+
+    async def _scan_one(it: WatchlistItem) -> dict[str, Any] | None:
+        sym = it.symbol
+        try:
+            df, _ = await lakehouse.ensure_ohlcv(sym, timeframe, days=days_win, refresh_tail=True)
+            htf_df, _ = await lakehouse.ensure_ohlcv(sym, htf_tf, days=max(days_win, 90), refresh_tail=True)
+            if df.height < 30:
+                return None
+            closes = df["close"].to_numpy()
+            highs = df["high"].to_numpy()
+            lows = df["low"].to_numpy()
+            e12 = compute_ema(closes, 12)
+            e21 = compute_ema(closes, 21)
+            atr14 = compute_atr(highs, lows, closes, 14)
+            rsi14 = compute_rsi(closes, 14)
+            bull_sw, bear_sw = detect_causal_liquidity_sweeps(highs, lows, closes, lookback=18)
+            bull_msb, bear_msb = detect_causal_market_structure_break(highs, lows, closes, pivot_window=2, lookback=16)
+            regimes = classify_regime_series(closes, highs, lows)
+            split = ml_brain.predict_directional_split(df, htf_df, df.height - 1)
+
+            htf_bias = "NEUTRAL"
+            if htf_df.height >= 25:
+                hc = htf_df["close"].to_numpy()
+                he12 = float(compute_ema(hc, 12)[-1])
+                he21 = float(compute_ema(hc, 21)[-1])
+                htf_bias = "BULLISH" if hc[-1] > he12 > he21 else ("BEARISH" if hc[-1] < he12 < he21 else "NEUTRAL")
+
+            tk = tickers.get(sym, {})
+            last_p = float(tk.get("last_price") or closes[-1])
+            ltf_bias = "BULLISH" if closes[-1] > e12[-1] > e21[-1] else ("BEARISH" if closes[-1] < e12[-1] < e21[-1] else "NEUTRAL")
+
+            recent_bull_sw = bool(np.any(bull_sw[-6:]))
+            recent_bear_sw = bool(np.any(bear_sw[-6:]))
+            recent_bull_msb = bool(np.any(bull_msb[-6:]))
+            recent_bear_msb = bool(np.any(bear_msb[-6:]))
+
+            if recent_bull_sw and recent_bull_msb:
+                reversal_signal = "BULL_REVERSAL_ARMED"
+            elif recent_bear_sw and recent_bear_msb:
+                reversal_signal = "BEAR_REVERSAL_ARMED"
+            elif recent_bull_sw or recent_bear_sw:
+                reversal_signal = "LIQUIDITY_SWEPT"
+            elif recent_bull_msb or recent_bear_msb:
+                reversal_signal = "STRUCTURE_BROKEN"
+            else:
+                reversal_signal = "NEUTRAL"
+
+            return {
+                "symbol": sym,
+                "group_name": it.group_name,
+                "last_price": round(last_p, 4),
+                "change_24h_pct": tk.get("change_24h_pct"),
+                "funding_rate_pct": tk.get("funding_rate_pct"),
+                "volume_24h_usd": tk.get("volume_24h_usd"),
+                "timeframe": timeframe,
+                "htf_timeframe": htf_tf,
+                "ltf_bias": ltf_bias,
+                "htf_bias": htf_bias,
+                "regime": regimes[-1],
+                "rsi14": round(float(rsi14[-1]), 1),
+                "atr_pct": round(float(atr14[-1] / max(closes[-1], 1e-9) * 100.0), 2),
+                "long_ratio_pct": split["long_ratio_pct"],
+                "short_ratio_pct": split["short_ratio_pct"],
+                "conviction_pct": split["conviction_pct"],
+                "recent_sweep": "BULL" if recent_bull_sw else ("BEAR" if recent_bear_sw else "NONE"),
+                "recent_choch": "BULL" if recent_bull_msb else ("BEAR" if recent_bear_msb else "NONE"),
+                "reversal_signal": reversal_signal,
+            }
+        except Exception:
+            return None
+
+    results = await asyncio.gather(*[_scan_one(it) for it in items[:12]])
+    rows = [r for r in results if r is not None]
+    return {
+        "timeframe": timeframe,
+        "htf_timeframe": htf_tf,
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "rows": rows,
+    }
+
+
+# --- Strategies, Natural-Language Compiler, Smart Auto-Fill & System Vault ---
 @app.get("/api/strategies")
 async def list_strategies() -> dict[str, Any]:
     return {"strategies": [s.model_dump() for s in store.list_strategies()]}
@@ -279,15 +399,91 @@ async def save_strategy(spec: StrategySpec) -> dict[str, Any]:
     return {"strategy": saved.model_dump()}
 
 
+@app.delete("/api/strategies/{strategy_id}")
+async def delete_strategy(strategy_id: str) -> dict[str, Any]:
+    deleted = store.delete_strategy(strategy_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Strategy {strategy_id} not found")
+    prof = store.get_profile()
+    if strategy_id in prof.active_strategy_ids:
+        prof.active_strategy_ids = [s for s in prof.active_strategy_ids if s != strategy_id]
+        store.save_profile(prof)
+    return {"deleted": strategy_id}
+
+
 @app.post("/api/strategies/compile")
 async def compile_strategy(req: CompilePromptRequest) -> dict[str, Any]:
     res = await compile_natural_language_strategy(req.prompt, router=mesh_router, default_symbol=req.default_symbol)
     spec: StrategySpec = res["strategy"]
     return {
         "strategy": spec.model_dump(),
+        "recommended_days": res["recommended_days"],
         "compiler_used": res["compiler_used"],
         "audit_notes": res["audit_notes"],
     }
+
+
+@app.post("/api/strategies/autofill")
+async def autofill_strategy_criteria(spec: StrategySpec) -> dict[str, Any]:
+    filled, rec_days, rationale = autofill_execution_criteria(spec)
+    return {
+        "strategy": filled.model_dump(),
+        "recommended_days": rec_days,
+        "rationale": rationale,
+    }
+
+
+@app.post("/api/strategies/promote")
+async def promote_strategy_to_vault(req: PromoteStrategyRequest) -> dict[str, Any]:
+    """Promote a validated Backtest strategy into the persistent Strategy Vault & optionally arm on Trigger Radar."""
+    spec = req.strategy.model_copy(deep=True)
+    if not spec.strategy_id or spec.strategy_id.startswith("custom_"):
+        spec.strategy_id = f"vault_{uuid.uuid4().hex[:8]}"
+    spec.vault_meta = StrategyVaultMeta(
+        in_vault=True,
+        active_in_radar=req.arm_in_radar,
+        promoted_from_run_id=req.run_id,
+        promoted_at=datetime.now(timezone.utc).isoformat(),
+        verified_symbol=(req.symbol or (spec.symbols[0] if spec.symbols else "BTCUSDT")).upper(),
+        verified_window_days=req.window_days,
+        verified_ev_r=req.ev_r,
+        verified_pf=req.profit_factor,
+        verified_win_rate_pct=req.win_rate_pct,
+        verified_max_dd_pct=req.max_drawdown_pct,
+        verified_trades=req.total_trades,
+        verified_grade=req.ev_grade,
+        tags=req.tags or [spec.execution_timeframe.upper(), spec.direction, spec.trigger_logic],
+    )
+    saved = store.save_strategy(spec)
+
+    prof = store.get_profile()
+    if req.arm_in_radar and saved.strategy_id not in prof.active_strategy_ids:
+        prof.active_strategy_ids.append(saved.strategy_id)
+        store.save_profile(prof)
+
+    return {"strategy": saved.model_dump(), "profile": prof.model_dump()}
+
+
+@app.patch("/api/strategies/{strategy_id}/radar")
+async def toggle_strategy_radar(strategy_id: str, req: ArmRadarRequest) -> dict[str, Any]:
+    """Arm or disarm any Vaulted Strategy on the Live Trigger Radar."""
+    spec = store.get_strategy(strategy_id)
+    if not spec:
+        raise HTTPException(status_code=404, detail=f"Strategy {strategy_id} not found")
+    spec.vault_meta.in_vault = True
+    spec.vault_meta.active_in_radar = req.active_in_radar
+    if req.symbols:
+        spec.symbols = [s.upper() for s in req.symbols]
+    saved = store.save_strategy(spec)
+
+    prof = store.get_profile()
+    if req.active_in_radar:
+        if strategy_id not in prof.active_strategy_ids:
+            prof.active_strategy_ids.append(strategy_id)
+    else:
+        prof.active_strategy_ids = [sid for sid in prof.active_strategy_ids if sid != strategy_id]
+    store.save_profile(prof)
+    return {"strategy": saved.model_dump(), "profile": prof.model_dump()}
 
 
 # --- Anti-Lookahead Backtesting, Multi-Pair Portfolio & 2D Sensitivity Sweep ---

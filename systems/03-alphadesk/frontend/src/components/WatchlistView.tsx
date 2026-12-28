@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Plus, RefreshCw, Trash2, TrendingDown, TrendingUp } from "lucide-react";
+import DirectionalRatioBar from "@/components/DirectionalRatioBar";
 import MarketChart from "@/components/MarketChart";
 import { apiFetch, fmtPct, fmtPrice, fmtUsd } from "@/lib/api";
 import type { MarketCandlesResponse, Timeframe, WatchlistItem } from "@/lib/types";
@@ -285,14 +286,12 @@ export default function WatchlistView({ selectedSymbol, onSelectSymbol }: Watchl
               </div>
 
               <div>
-                <div className="kpi-label">Quant ML Setup Probability (Causal)</div>
-                <div className="mono" style={{ display: "flex", gap: "12px", marginTop: "4px", fontSize: "13px" }}>
-                  <span className="text-bull">LONG {(chartData.ml_long_confidence * 100).toFixed(1)}%</span>
-                  <span className="text-bear">SHORT {(chartData.ml_short_confidence * 100).toFixed(1)}%</span>
-                </div>
-                <div className="meter-track" style={{ marginTop: "6px" }}>
-                  <div className="meter-fill bull" style={{ width: `${Math.round(chartData.ml_long_confidence * 100)}%` }} />
-                </div>
+                <DirectionalRatioBar
+                  label="Quant ML Directional Ratio (Causal · 100% Split)"
+                  longValue={chartData.long_ratio_pct ?? chartData.ml_long_confidence}
+                  shortValue={chartData.short_ratio_pct ?? chartData.ml_short_confidence}
+                  convictionPct={chartData.conviction_pct}
+                />
               </div>
 
               <div>

@@ -229,17 +229,73 @@ export async function syncJournalEntryCloud(
   }
 }
 
+export async function syncVaultStrategyCloud(
+  user: User,
+  spec: {
+    strategy_id: string;
+    name: string;
+    direction: "LONG" | "SHORT" | "BOTH";
+    execution_timeframe: string;
+    vault_meta?: {
+      active_in_radar?: boolean;
+      verified_ev_r?: number | null;
+      verified_grade?: string | null;
+    };
+  }
+): Promise<void> {
+  const { db } = getFirebaseClient();
+  const sid = spec.strategy_id.slice(0, 80);
+  const path = `users/${user.uid}/strategies/${sid}`;
+  const docData: Record<string, string | number | boolean> = {
+    uid: user.uid,
+    strategyId: sid,
+    name: (spec.name || "AlphaDesk Strategy").slice(0, 160),
+    direction: spec.direction,
+    executionTimeframe: spec.execution_timeframe,
+    activeInRadar: Boolean(spec.vault_meta?.active_in_radar),
+    specJson: JSON.stringify(spec).slice(0, 24000),
+    updatedAt: new Date().toISOString(),
+  };
+  if (typeof spec.vault_meta?.verified_ev_r === "number") {
+    docData.verifiedEvR = Math.max(-50, Math.min(50, spec.vault_meta.verified_ev_r));
+  }
+  if (
+    spec.vault_meta?.verified_grade &&
+    ["A+", "A", "B", "C", "D", "F"].includes(spec.vault_meta.verified_grade)
+  ) {
+    docData.verifiedGrade = spec.vault_meta.verified_grade;
+  }
+  try {
+    await setDoc(doc(db, "users", user.uid, "strategies", sid), docData, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteVaultStrategyCloud(user: User, strategyId: string): Promise<void> {
+  const { db } = getFirebaseClient();
+  const sid = strategyId.slice(0, 80);
+  const path = `users/${user.uid}/strategies/${sid}`;
+  try {
+    await deleteDoc(doc(db, "users", user.uid, "strategies", sid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function fetchUserCloudSnapshot(user: User): Promise<{
   watchlistCount: number;
   journalCount: number;
+  strategiesCount: number;
 }> {
   const { db } = getFirebaseClient();
   try {
-    const [wSnap, jSnap] = await Promise.all([
+    const [wSnap, jSnap, sSnap] = await Promise.all([
       getDocs(collection(db, "users", user.uid, "watchlist")),
       getDocs(collection(db, "users", user.uid, "journal")),
+      getDocs(collection(db, "users", user.uid, "strategies")),
     ]);
-    return { watchlistCount: wSnap.size, journalCount: jSnap.size };
+    return { watchlistCount: wSnap.size, journalCount: jSnap.size, strategiesCount: sSnap.size };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `users/${user.uid}`);
   }

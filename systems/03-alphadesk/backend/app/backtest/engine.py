@@ -211,13 +211,15 @@ def run_backtest(
         raise ValueError(f"Insufficient historical bars ({n}) to run backtest for {symbol}")
 
     evaluated = evaluate_strategy_signals(ltf_filtered, htf_df, spec, red_folder_timestamps_ms=red_folder_timestamps_ms)
-    signals: np.ndarray = evaluated["signals"]  # type: ignore[assignment]
-    ema_fast: np.ndarray = evaluated["ema_fast"]  # type: ignore[assignment]
-    ema_slow: np.ndarray = evaluated["ema_slow"]  # type: ignore[assignment]
-    atr14: np.ndarray = evaluated["atr14"]  # type: ignore[assignment]
-    regimes: list[str] = evaluated["regimes"]  # type: ignore[assignment]
-    htf_res: np.ndarray = evaluated["htf_resistance"]  # type: ignore[assignment]
-    htf_sup: np.ndarray = evaluated["htf_support"]  # type: ignore[assignment]
+    long_signals: np.ndarray = evaluated["long_signals"]
+    short_signals: np.ndarray = evaluated["short_signals"]
+    funnel_diagnostics = evaluated.get("funnel_diagnostics", [])
+    ema_fast: np.ndarray = evaluated["ema_fast"]
+    ema_slow: np.ndarray = evaluated["ema_slow"]
+    atr14: np.ndarray = evaluated["atr14"]
+    regimes: list[str] = evaluated["regimes"]
+    htf_res: np.ndarray = evaluated["htf_resistance"]
+    htf_sup: np.ndarray = evaluated["htf_support"]
 
     ts = ltf_filtered["timestamp"].to_numpy()
     opens = ltf_filtered["open"].to_numpy()
@@ -244,9 +246,13 @@ def run_backtest(
     trade_counter = 0
 
     while i < n - 2:
-        if not signals[i] or i < cooldown_until:
+        has_long = bool(long_signals[i])
+        has_short = bool(short_signals[i])
+        if (not has_long and not has_short) or i < cooldown_until:
             i += 1
             continue
+
+        trade_dir: str = "LONG" if has_long else "SHORT"
 
         # Daily Max Loss Circuit Breaker check
         utc_day = int(ts[i] // 86_400_000)
@@ -262,42 +268,42 @@ def run_backtest(
         if spec.entry_order_type == "MARKET_NEXT_OPEN":
             entry_bar = i + 1
             raw_entry = float(opens[entry_bar])
-            entry_price = raw_entry * (1.0 + slip_frac) if spec.direction == "LONG" else raw_entry * (1.0 - slip_frac)
+            entry_price = raw_entry * (1.0 + slip_frac) if trade_dir == "LONG" else raw_entry * (1.0 - slip_frac)
         else:
             max_wait = min(n - 1, i + spec.entry_limit_expiry_bars)
             if spec.entry_order_type == "LIMIT_PULLBACK_EMA":
                 limit_px = float(ema_fast[i])
                 used_maker_entry = True
                 for w in range(i + 1, max_wait + 1):
-                    if spec.direction == "LONG" and float(lows[w]) <= limit_px:
+                    if trade_dir == "LONG" and float(lows[w]) <= limit_px:
                         entry_bar = w
                         entry_price = min(float(opens[w]), limit_px)
                         break
-                    if spec.direction == "SHORT" and float(highs[w]) >= limit_px:
+                    if trade_dir == "SHORT" and float(highs[w]) >= limit_px:
                         entry_bar = w
                         entry_price = max(float(opens[w]), limit_px)
                         break
             elif spec.entry_order_type == "LIMIT_ATR_OFFSET":
                 offset = float(atr14[i]) * spec.entry_limit_offset_atr
-                limit_px = float(closes[i]) - offset if spec.direction == "LONG" else float(closes[i]) + offset
+                limit_px = float(closes[i]) - offset if trade_dir == "LONG" else float(closes[i]) + offset
                 used_maker_entry = True
                 for w in range(i + 1, max_wait + 1):
-                    if spec.direction == "LONG" and float(lows[w]) <= limit_px:
+                    if trade_dir == "LONG" and float(lows[w]) <= limit_px:
                         entry_bar = w
                         entry_price = min(float(opens[w]), limit_px)
                         break
-                    if spec.direction == "SHORT" and float(highs[w]) >= limit_px:
+                    if trade_dir == "SHORT" and float(highs[w]) >= limit_px:
                         entry_bar = w
                         entry_price = max(float(opens[w]), limit_px)
                         break
             elif spec.entry_order_type == "STOP_BREAKOUT":
-                stop_px = float(highs[i]) if spec.direction == "LONG" else float(lows[i])
+                stop_px = float(highs[i]) if trade_dir == "LONG" else float(lows[i])
                 for w in range(i + 1, max_wait + 1):
-                    if spec.direction == "LONG" and float(highs[w]) >= stop_px:
+                    if trade_dir == "LONG" and float(highs[w]) >= stop_px:
                         entry_bar = w
                         entry_price = max(float(opens[w]), stop_px) * (1.0 + slip_frac)
                         break
-                    if spec.direction == "SHORT" and float(lows[w]) <= stop_px:
+                    if trade_dir == "SHORT" and float(lows[w]) <= stop_px:
                         entry_bar = w
                         entry_price = min(float(opens[w]), stop_px) * (1.0 - slip_frac)
                         break
@@ -307,7 +313,7 @@ def run_backtest(
             continue
 
         sl_price = compute_stop_loss(
-            direction=spec.direction,
+            direction=trade_dir,
             entry_price=entry_price,
             bar_idx=i,
             lows=lows,
@@ -322,7 +328,7 @@ def run_backtest(
             i += 1
             continue
 
-        if spec.direction == "LONG":
+        if trade_dir == "LONG":
             tp_prices = [entry_price + rr * risk_per_unit for rr in risk.take_profit_rr]
         else:
             tp_prices = [entry_price - rr * risk_per_unit for rr in risk.take_profit_rr]
@@ -352,12 +358,12 @@ def run_backtest(
             bc = float(closes[b])
 
             # Conservative intra-bar rule: check active stop loss FIRST
-            sl_hit = (bl <= active_sl) if spec.direction == "LONG" else (bh >= active_sl)
+            sl_hit = (bl <= active_sl) if trade_dir == "LONG" else (bh >= active_sl)
             if sl_hit:
-                sl_fill = active_sl * (1.0 - slip_frac) if spec.direction == "LONG" else active_sl * (1.0 + slip_frac)
+                sl_fill = active_sl * (1.0 - slip_frac) if trade_dir == "LONG" else active_sl * (1.0 + slip_frac)
                 r_rem = (
                     (sl_fill - entry_price) / risk_per_unit
-                    if spec.direction == "LONG"
+                    if trade_dir == "LONG"
                     else (entry_price - sl_fill) / risk_per_unit
                 )
                 realized_gross_r += remaining_weight * r_rem
@@ -365,7 +371,7 @@ def run_backtest(
                 remaining_weight = 0.0
                 exit_bar = b
                 exit_price = sl_fill
-                if trail_active and ((spec.direction == "LONG" and active_sl > entry_price) or (spec.direction == "SHORT" and active_sl < entry_price)):
+                if trail_active and ((trade_dir == "LONG" and active_sl > entry_price) or (trade_dir == "SHORT" and active_sl < entry_price)):
                     last_reason = "TRAILING_STOP"
                 elif be_moved and abs(active_sl - entry_price) < 1e-6:
                     last_reason = "BREAKEVEN"
@@ -377,7 +383,7 @@ def run_backtest(
             for idx_tp, tp_p in enumerate(tp_prices):
                 if tp_hit_flags[idx_tp]:
                     continue
-                tp_hit = (bh >= tp_p) if spec.direction == "LONG" else (bl <= tp_p)
+                tp_hit = (bh >= tp_p) if trade_dir == "LONG" else (bl <= tp_p)
                 if tp_hit:
                     tp_hit_flags[idx_tp] = True
                     w = risk.tp_weights[idx_tp] if idx_tp < len(risk.tp_weights) else remaining_weight
@@ -393,12 +399,12 @@ def run_backtest(
             if risk.move_sl_to_be_at_r is not None and not be_moved:
                 be_trigger = (
                     entry_price + risk.move_sl_to_be_at_r * risk_per_unit
-                    if spec.direction == "LONG"
+                    if trade_dir == "LONG"
                     else entry_price - risk.move_sl_to_be_at_r * risk_per_unit
                 )
-                reached_be = (bh >= be_trigger) if spec.direction == "LONG" else (bl <= be_trigger)
+                reached_be = (bh >= be_trigger) if trade_dir == "LONG" else (bl <= be_trigger)
                 if reached_be:
-                    active_sl = max(active_sl, entry_price) if spec.direction == "LONG" else min(active_sl, entry_price)
+                    active_sl = max(active_sl, entry_price) if trade_dir == "LONG" else min(active_sl, entry_price)
                     be_moved = True
 
             # Advance causal dynamic Trailing Stop strictly AFTER bar b completes (for bar b+1)
@@ -406,17 +412,17 @@ def run_backtest(
                 cand_sl = active_sl
                 if risk.trailing_stop_mode == "ATR_TRAIL":
                     dist = float(atr14[b]) * risk.trailing_stop_value
-                    cand_sl = (bc - dist) if spec.direction == "LONG" else (bc + dist)
+                    cand_sl = (bc - dist) if trade_dir == "LONG" else (bc + dist)
                 elif risk.trailing_stop_mode == "EMA_TRAIL":
                     cand_sl = float(ema_fast[b])
                 elif risk.trailing_stop_mode == "SWING_TRAIL":
                     win_lo = max(entry_bar, b - 4)
-                    cand_sl = float(np.min(lows[win_lo : b + 1])) if spec.direction == "LONG" else float(np.max(highs[win_lo : b + 1]))
+                    cand_sl = float(np.min(lows[win_lo : b + 1])) if trade_dir == "LONG" else float(np.max(highs[win_lo : b + 1]))
 
-                if spec.direction == "LONG" and cand_sl > active_sl and cand_sl < bc:
+                if trade_dir == "LONG" and cand_sl > active_sl and cand_sl < bc:
                     active_sl = cand_sl
                     trail_active = True
-                elif spec.direction == "SHORT" and cand_sl < active_sl and cand_sl > bc:
+                elif trade_dir == "SHORT" and cand_sl < active_sl and cand_sl > bc:
                     active_sl = cand_sl
                     trail_active = True
 
@@ -429,7 +435,7 @@ def run_backtest(
                 exit_price = bc
                 r_rem = (
                     (bc - entry_price) / risk_per_unit
-                    if spec.direction == "LONG"
+                    if trade_dir == "LONG"
                     else (entry_price - bc) / risk_per_unit
                 )
                 realized_gross_r += remaining_weight * r_rem
@@ -459,15 +465,15 @@ def run_backtest(
             max_dd_pct = dd_pct
 
         trade_counter += 1
-        htf_lvl = float(htf_res[i]) if spec.direction == "LONG" and not np.isnan(htf_res[i]) else (
-            float(htf_sup[i]) if spec.direction == "SHORT" and not np.isnan(htf_sup[i]) else None
+        htf_lvl = float(htf_res[i]) if trade_dir == "LONG" and not np.isnan(htf_res[i]) else (
+            float(htf_sup[i]) if trade_dir == "SHORT" and not np.isnan(htf_sup[i]) else None
         )
 
         trades.append(
             SimulatedTrade(
                 trade_index=trade_counter,
                 symbol=symbol.upper(),
-                direction=spec.direction,
+                direction=trade_dir,  # type: ignore[arg-type]
                 entry_time_ms=int(ts[entry_bar]),
                 exit_time_ms=int(ts[exit_bar]),
                 entry_price=round(entry_price, 4),
@@ -544,6 +550,42 @@ def run_backtest(
             "ev_r": round(float(np.mean(r_vals)), 3),
             "total_r": round(float(np.sum(r_vals)), 2),
         }
+
+    direction_breakdown: dict[str, dict[str, float | int]] = {}
+    for d_side in ("LONG", "SHORT"):
+        d_trades = [t for t in trades if t.direction == d_side]
+        if not d_trades:
+            continue
+        d_vals = [t.net_r for t in d_trades]
+        direction_breakdown[d_side] = {
+            "trades": len(d_trades),
+            "win_rate_pct": round(sum(1 for x in d_vals if x > 0) / len(d_vals) * 100.0, 1),
+            "ev_r": round(float(np.mean(d_vals)), 3),
+            "total_r": round(float(np.sum(d_vals)), 2),
+        }
+
+    # Trade starvation root-cause advisor
+    starvation_diagnosis: str | None = None
+    if total_trades < 15:
+        non_total = [f for f in funnel_diagnostics if f.kind not in ("BARS_TOTAL", "FINAL_SIGNAL")]
+        bottleneck = min(non_total, key=lambda x: x.bars_passed) if non_total else None
+        if spec.trigger_logic == "AND" and len(spec.entry_triggers) >= 2:
+            starvation_diagnosis = (
+                f"Low trade count ({total_trades}): Trigger Logic is set to simultaneous same-bar AND across "
+                f"{len(spec.entry_triggers)} triggers. Switch Entry Trigger Logic to SEQUENCE (Ordered Stages) "
+                f"or OR so multi-step setups fire over time instead of colliding on one candle."
+            )
+        elif bottleneck is not None and bottleneck.bars_passed < 25:
+            starvation_diagnosis = (
+                f"Low trade count ({total_trades}): Strictest bottleneck is '{bottleneck.stage_name}' ({bottleneck.kind}), "
+                f"passing only {bottleneck.bars_passed} bars ({bottleneck.pct_of_bars}%). "
+                f"Consider expanding lookback window ({int(span_days)}d -> 365d), widening Stage Window, or relaxing this rule."
+            )
+        else:
+            starvation_diagnosis = (
+                f"Low trade count ({total_trades} over {int(span_days)}d on {spec.execution_timeframe}). "
+                f"Try 365d window, switching Direction to BOTH, or reducing cooldown ({spec.cooldown_bars} bars)."
+            )
 
     warnings: list[str] = []
     wf_summary: WalkForwardSummary | None = None
@@ -627,6 +669,9 @@ def run_backtest(
         equity_curve=equity_curve,
         trades=trades,
         regime_breakdown=regime_breakdown,
+        direction_breakdown=direction_breakdown,
+        funnel_diagnostics=funnel_diagnostics,
+        starvation_diagnosis=starvation_diagnosis,
     )
 
 

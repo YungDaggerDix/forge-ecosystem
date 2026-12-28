@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field, field_validator
 
 
 Timeframe = Literal["1m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"]
-Direction = Literal["LONG", "SHORT"]
+Direction = Literal["LONG", "SHORT", "BOTH"]
+TradeDirection = Literal["LONG", "SHORT"]
 TradeStatus = Literal[
     "ALERTED",
     "TAKEN",
@@ -101,6 +102,10 @@ class IndicatorCondition(BaseModel):
         "SESSION_UTC_WINDOW",
         "FUNDING_RATE_FILTER",
         "AVOID_RED_FOLDER_NEWS",
+        # v3 Causal Reversal & Market Structure Criteria
+        "KEY_LEVEL_TOUCH",
+        "MARKET_STRUCTURE_BREAK",
+        "EMA_ZONE_RETEST",
     ]
     timeframe: Timeframe = "30m"
     params: dict[str, Any] = Field(default_factory=dict)
@@ -135,6 +140,22 @@ class ExecutionFrictionSpec(BaseModel):
     funding_bps_per_8h: float = Field(default=1.0, ge=-50.0, le=50.0)
 
 
+class StrategyVaultMeta(BaseModel):
+    in_vault: bool = False
+    active_in_radar: bool = False
+    promoted_from_run_id: str | None = None
+    promoted_at: str | None = None
+    verified_symbol: str | None = None
+    verified_window_days: int | None = None
+    verified_ev_r: float | None = None
+    verified_pf: float | None = None
+    verified_win_rate_pct: float | None = None
+    verified_max_dd_pct: float | None = None
+    verified_trades: int | None = None
+    verified_grade: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
 class StrategySpec(BaseModel):
     strategy_id: str
     name: str
@@ -145,7 +166,10 @@ class StrategySpec(BaseModel):
     execution_timeframe: Timeframe = "30m"
     htf_timeframe: Timeframe = "4h"
     filter_logic: Literal["AND", "OR"] = "AND"
-    trigger_logic: Literal["AND", "OR"] = "AND"
+    trigger_logic: Literal["AND", "OR", "SEQUENCE"] = "AND"
+    sequence_window_bars: int = Field(default=12, ge=2, le=96)
+    strategy_archetype: str | None = None
+    auto_fill_rationale: list[str] = Field(default_factory=list)
     entry_order_type: Literal["MARKET_NEXT_OPEN", "LIMIT_PULLBACK_EMA", "LIMIT_ATR_OFFSET", "STOP_BREAKOUT"] = (
         "MARKET_NEXT_OPEN"
     )
@@ -158,12 +182,21 @@ class StrategySpec(BaseModel):
     risk_model: RiskModelSpec = Field(default_factory=RiskModelSpec)
     friction: ExecutionFrictionSpec = Field(default_factory=ExecutionFrictionSpec)
     cooldown_bars: int = Field(default=6, ge=0, le=200)
+    vault_meta: StrategyVaultMeta = Field(default_factory=StrategyVaultMeta)
+
+
+class FunnelStageStat(BaseModel):
+    stage_name: str
+    kind: str
+    side: Literal["LONG", "SHORT", "SHARED"] = "SHARED"
+    bars_passed: int
+    pct_of_bars: float
 
 
 class SimulatedTrade(BaseModel):
     trade_index: int
     symbol: str
-    direction: Direction
+    direction: TradeDirection
     entry_time_ms: int
     exit_time_ms: int
     entry_price: float
@@ -262,6 +295,9 @@ class BacktestReport(BaseModel):
     equity_curve: list[dict[str, float | int]] = Field(default_factory=list)
     trades: list[SimulatedTrade] = Field(default_factory=list)
     regime_breakdown: dict[str, dict[str, float | int]] = Field(default_factory=dict)
+    direction_breakdown: dict[str, dict[str, float | int]] = Field(default_factory=dict)
+    funnel_diagnostics: list[FunnelStageStat] = Field(default_factory=list)
+    starvation_diagnosis: str | None = None
 
 
 class TraderProfile(BaseModel):

@@ -293,6 +293,139 @@ def detect_causal_fvg_retest(
     return bull_fvg_hit, bear_fvg_hit
 
 
+def detect_causal_market_structure_break(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    pivot_window: int = 2,
+    lookback: int = 18,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal Break of Structure / Change of Character (BOS / CHoCH) detector.
+
+    - Tracks swing highs & swing lows ONLY after `pivot_window` right-side candles close.
+    - `bull_msb[t]`: bar `t` closes above the latest confirmed causal swing high (breaking bearish structure).
+    - `bear_msb[t]`: bar `t` closes below the latest confirmed causal swing low (breaking bullish structure).
+    """
+    n = len(closes)
+    bull_msb = np.zeros(n, dtype=bool)
+    bear_msb = np.zeros(n, dtype=bool)
+    if n < pivot_window * 2 + 2:
+        return bull_msb, bear_msb
+
+    last_swing_hi: float | None = None
+    last_swing_lo: float | None = None
+    broken_hi_level: float | None = None
+    broken_lo_level: float | None = None
+
+    for t in range(n):
+        # Confirm swing pivot at j = t - pivot_window using ONLY bars <= t
+        j = t - pivot_window
+        if j >= pivot_window:
+            win_h = highs[j - pivot_window : t + 1]
+            win_l = lows[j - pivot_window : t + 1]
+            if highs[j] >= float(np.max(win_h)):
+                last_swing_hi = float(highs[j])
+                broken_hi_level = None
+            if lows[j] <= float(np.min(win_l)):
+                last_swing_lo = float(lows[j])
+                broken_lo_level = None
+
+        # Fallback to rolling local swing if no fractal confirmed yet
+        ref_hi = last_swing_hi if last_swing_hi is not None else (
+            float(np.max(highs[max(0, t - lookback) : t])) if t >= 4 else None
+        )
+        ref_lo = last_swing_lo if last_swing_lo is not None else (
+            float(np.min(lows[max(0, t - lookback) : t])) if t >= 4 else None
+        )
+
+        if ref_hi is not None and closes[t] > ref_hi and broken_hi_level != ref_hi:
+            bull_msb[t] = True
+            broken_hi_level = ref_hi
+        if ref_lo is not None and closes[t] < ref_lo and broken_lo_level != ref_lo:
+            bear_msb[t] = True
+            broken_lo_level = ref_lo
+
+    return bull_msb, bear_msb
+
+
+def detect_causal_key_level_touch(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    atr: np.ndarray,
+    pivot_window: int = 3,
+    lookback: int = 24,
+    tolerance_atr: float = 0.65,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal key support/resistance zone reach or liquidity sweep detector.
+
+    - `bull_touch[t]`: candle reaches/tests/sweeps confirmed causal support within `tolerance_atr * ATR`
+      (OR sweeps rolling `lookback`-bar low).
+    - `bear_touch[t]`: candle reaches/tests/sweeps confirmed causal resistance within `tolerance_atr * ATR`
+      (OR sweeps rolling `lookback`-bar high).
+    """
+    n = len(closes)
+    bull_touch = np.zeros(n, dtype=bool)
+    bear_touch = np.zeros(n, dtype=bool)
+    if n == 0:
+        return bull_touch, bear_touch
+
+    res, sup = detect_causal_key_levels(highs, lows, pivot_window=pivot_window, lookback=lookback)
+    for t in range(max(lookback // 2, 5), n):
+        buf = max(float(atr[t]) * tolerance_atr, float(closes[t]) * 0.0025) if not np.isnan(atr[t]) else float(closes[t]) * 0.004
+        prev_sup = sup[t - 1]
+        prev_res = res[t - 1]
+        prior_lo = float(np.min(lows[max(0, t - lookback) : t]))
+        prior_hi = float(np.max(highs[max(0, t - lookback) : t]))
+
+        if (not np.isnan(prev_sup) and lows[t] <= prev_sup + buf) or (lows[t] <= prior_lo * 1.0015):
+            bull_touch[t] = True
+        if (not np.isnan(prev_res) and highs[t] >= prev_res - buf) or (highs[t] >= prior_hi * 0.9985):
+            bear_touch[t] = True
+
+    return bull_touch, bear_touch
+
+
+def detect_causal_ema_zone_retest(
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    ema_fast: np.ndarray,
+    ema_slow: np.ndarray,
+    tolerance_pct: float = 0.0045,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal EMA ribbon zone retest (works on fresh reversals AND established trends).
+
+    Unlike strict trend-only pullback checks, this allows a retest right after CHoCH even while
+    EMA12 and EMA21 are still converging/crossing!
+    """
+    n = len(closes)
+    bull_retest = np.zeros(n, dtype=bool)
+    bear_retest = np.zeros(n, dtype=bool)
+    if n < 3:
+        return bull_retest, bear_retest
+
+    band_hi = np.maximum(ema_fast, ema_slow)
+    band_lo = np.minimum(ema_fast, ema_slow)
+
+    for t in range(2, n):
+        if np.isnan(band_hi[t]) or np.isnan(band_lo[t]):
+            continue
+        hi_b = float(band_hi[t])
+        lo_b = float(band_lo[t])
+        # Bullish retest: price dips into/near the 12/21 EMA ribbon and closes at/above the lower edge (or strong bounce)
+        if lows[t] <= hi_b * (1.0 + tolerance_pct) and closes[t] >= lo_b * (1.0 - tolerance_pct * 0.5):
+            if closes[t] >= opens[t] or closes[t] > float(ema_fast[t]):
+                bull_retest[t] = True
+        # Bearish retest: price rallies into/near the 12/21 EMA ribbon and closes at/below the upper edge (or strong rejection)
+        if highs[t] >= lo_b * (1.0 - tolerance_pct) and closes[t] <= hi_b * (1.0 + tolerance_pct * 0.5):
+            if closes[t] <= opens[t] or closes[t] < float(ema_fast[t]):
+                bear_retest[t] = True
+
+    return bull_retest, bear_retest
+
+
 def detect_causal_key_levels(
     highs: np.ndarray,
     lows: np.ndarray,

@@ -8,6 +8,8 @@ import ConsultantOpsView from "@/components/ConsultantOpsView";
 import JournalView from "@/components/JournalView";
 import NewsMacroView from "@/components/NewsMacroView";
 import ScannerView from "@/components/ScannerView";
+import ScreenerView from "@/components/ScreenerView";
+import SystemBuilderView from "@/components/SystemBuilderView";
 import WatchlistView from "@/components/WatchlistView";
 import { apiFetch } from "@/lib/api";
 import {
@@ -15,25 +17,30 @@ import {
   signInWithGooglePopup,
   signOutFirebase,
   subscribeAuth,
+  syncVaultStrategyCloud,
 } from "@/lib/firebase";
-import type { AlienTheme, DeskKind, HealthSnapshot } from "@/lib/types";
+import type { AlienTheme, DeskKind, HealthSnapshot, StrategySpec } from "@/lib/types";
 
 const INITIAL_TABS: WorkspaceTab[] = [
   { id: "tab-watchlist", kind: "watchlist", title: "Watchlist & Chart" },
-  { id: "tab-backtest", kind: "backtest", title: "Backtest Workbench" },
-  { id: "tab-macro", kind: "macro", title: "Macro & News Estimator" },
+  { id: "tab-backtest", kind: "backtest", title: "Backtest Lab" },
+  { id: "tab-builder", kind: "builder", title: "System Vault" },
+  { id: "tab-screener", kind: "screener", title: "Screener" },
+  { id: "tab-macro", kind: "macro", title: "Macro & News" },
   { id: "tab-scanner", kind: "scanner", title: "Trigger Radar" },
-  { id: "tab-journal", kind: "journal", title: "Missed-Trade Journal" },
-  { id: "tab-consultant", kind: "consultant", title: "AI Consultant & GPU" },
+  { id: "tab-journal", kind: "journal", title: "Journal" },
+  { id: "tab-consultant", kind: "consultant", title: "AI & 5060Ti" },
 ];
 
 const KIND_LABELS: Record<DeskKind, string> = {
   watchlist: "Watchlist & Chart",
-  backtest: "Backtest Workbench",
-  macro: "Macro & News Estimator",
+  backtest: "Backtest Lab",
+  builder: "System Vault",
+  screener: "Screener",
+  macro: "Macro & News",
   scanner: "Trigger Radar",
-  journal: "Missed-Trade Journal",
-  consultant: "AI Consultant & GPU",
+  journal: "Journal",
+  consultant: "AI & 5060Ti",
 };
 
 export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?: DeskKind }) {
@@ -44,14 +51,32 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
   });
   const [selectedSymbol, setSelectedSymbol] = useState("BTCUSDT");
   const [theme, setTheme] = useState<AlienTheme>("obsidian-silver");
-  const [dockPinned, setDockPinned] = useState<boolean>(false);
+  const [dockPinned, setDockPinned] = useState<boolean>(true);
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [incomingAIPrompt, setIncomingAIPrompt] = useState<string | null>(null);
+  const [incomingBacktestSpec, setIncomingBacktestSpec] = useState<StrategySpec | null>(null);
+  const [vaultRevision, setVaultRevision] = useState<number>(0);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem("alphadesk_theme") as AlienTheme | null;
+      if (savedTheme === "obsidian-silver" || savedTheme === "obsidian-gold") setTheme(savedTheme);
+      const savedPin = localStorage.getItem("alphadesk_dock_pinned");
+      if (savedPin === "true" || savedPin === "false") setDockPinned(savedPin === "true");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("alphadesk_theme", theme);
+    } catch {
+      // ignore
+    }
     if (authUser) {
       saveUserProfileCloud(authUser, {
         tradingStyle: "INTRADAY",
@@ -61,6 +86,14 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
       }).catch(() => {});
     }
   }, [theme, authUser]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("alphadesk_dock_pinned", String(dockPinned));
+    } catch {
+      // ignore
+    }
+  }, [dockPinned]);
 
   useEffect(() => {
     const unsub = subscribeAuth((user) => {
@@ -106,6 +139,20 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
     setAuthUser(null);
   }, []);
 
+  const focusOrOpenDesk = useCallback(
+    (kind: DeskKind) => {
+      const existing = tabs.find((t) => t.kind === kind);
+      if (existing) {
+        setActiveTabId(existing.id);
+      } else {
+        const newId = `tab-${kind}-${Date.now().toString(36)}`;
+        setTabs((prev) => [...prev, { id: newId, kind, title: KIND_LABELS[kind] }]);
+        setActiveTabId(newId);
+      }
+    },
+    [tabs]
+  );
+
   const handleAddTab = useCallback(
     (kind: DeskKind) => {
       const count = tabs.filter((t) => t.kind === kind).length + 1;
@@ -136,16 +183,27 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
   const handleAskAIWithPrompt = useCallback(
     (prompt: string) => {
       setIncomingAIPrompt(prompt);
-      const aiTab = tabs.find((t) => t.kind === "consultant");
-      if (aiTab) {
-        setActiveTabId(aiTab.id);
-      } else {
-        const newId = `tab-consultant-${Date.now().toString(36)}`;
-        setTabs((prev) => [...prev, { id: newId, kind: "consultant", title: KIND_LABELS.consultant }]);
-        setActiveTabId(newId);
+      focusOrOpenDesk("consultant");
+    },
+    [focusOrOpenDesk]
+  );
+
+  const handleSendToBacktest = useCallback(
+    (spec: StrategySpec) => {
+      setIncomingBacktestSpec(spec);
+      focusOrOpenDesk("backtest");
+    },
+    [focusOrOpenDesk]
+  );
+
+  const handlePromotedToVault = useCallback(
+    (spec?: StrategySpec) => {
+      setVaultRevision((v) => v + 1);
+      if (authUser && spec) {
+        syncVaultStrategyCloud(authUser, spec).catch(() => {});
       }
     },
-    [tabs]
+    [authUser]
   );
 
   return (
@@ -175,7 +233,34 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
               {tab.kind === "watchlist" && (
                 <WatchlistView selectedSymbol={selectedSymbol} onSelectSymbol={setSelectedSymbol} />
               )}
-              {tab.kind === "backtest" && <BacktestLabView defaultSymbol={selectedSymbol} />}
+              {tab.kind === "backtest" && (
+                <BacktestLabView
+                  defaultSymbol={selectedSymbol}
+                  incomingSpec={incomingBacktestSpec}
+                  onClearIncomingSpec={() => setIncomingBacktestSpec(null)}
+                  onPromotedToVault={handlePromotedToVault}
+                />
+              )}
+              {tab.kind === "builder" && (
+                <SystemBuilderView
+                  onSendToBacktest={handleSendToBacktest}
+                  onOpenRadar={() => focusOrOpenDesk("scanner")}
+                  onVaultChanged={handlePromotedToVault}
+                  vaultRevision={vaultRevision}
+                />
+              )}
+              {tab.kind === "screener" && (
+                <ScreenerView
+                  onOpenChart={(sym) => {
+                    setSelectedSymbol(sym);
+                    focusOrOpenDesk("watchlist");
+                  }}
+                  onBacktestSymbol={(sym) => {
+                    setSelectedSymbol(sym);
+                    focusOrOpenDesk("backtest");
+                  }}
+                />
+              )}
               {tab.kind === "macro" && (
                 <NewsMacroView
                   defaultSymbol={selectedSymbol}
@@ -183,7 +268,9 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
                   onLoggedManualTrade={loadHealth}
                 />
               )}
-              {tab.kind === "scanner" && <ScannerView onJournalChanged={loadHealth} />}
+              {tab.kind === "scanner" && (
+                <ScannerView onJournalChanged={loadHealth} vaultRevision={vaultRevision} />
+              )}
               {tab.kind === "journal" && <JournalView />}
               {tab.kind === "consultant" && (
                 <ConsultantOpsView

@@ -11,11 +11,15 @@ rules_version = '2';
 //   alertId (string, required, == alertId, <= 64), symbol (string, required, <= 20), direction (string, required, LONG|SHORT),
 //   entryPrice (number, required, > 0), stopLoss (number, required, > 0), status (string, required, valid enum),
 //   skipReason (string, optional, <= 40), shadowOutcomeR (number, optional), actualR (number, optional), notes (string, optional, <= 1000), updatedAt (string, required, <= 40)
+// - Subcollection /users/{userId}/strategies/{strategyId} -> fields: uid (string, required, immutable, == userId),
+//   strategyId (string, required, immutable, == strategyId, <= 80), name (string, required, <= 160), direction (LONG|SHORT|BOTH),
+//   executionTimeframe (valid TF), activeInRadar (bool), verifiedEvR (optional number), verifiedGrade (optional enum), specJson (<= 24000), updatedAt (ISO timestamp)
 //
 // Access Matrix:
 // - /users/{userId}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId); deny all other principals.
 // - /users/{userId}/watchlist/{symbol}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId).
 // - /users/{userId}/journal/{alertId}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId).
+// - /users/{userId}/strategies/{strategyId}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId).
 // - All other paths: implicitly denied.
 
 service cloud.firestore {
@@ -86,6 +90,21 @@ service cloud.firestore {
         && isValidIsoTimestamp(data.updatedAt);
     }
 
+    function isValidStrategyVaultDoc(data, userId, strategyId) {
+      return data.keys().hasAll(['uid', 'strategyId', 'name', 'direction', 'executionTimeframe', 'activeInRadar', 'specJson', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'strategyId', 'name', 'direction', 'executionTimeframe', 'activeInRadar', 'verifiedEvR', 'verifiedGrade', 'specJson', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.strategyId is string && data.strategyId == strategyId && data.strategyId.size() >= 2 && data.strategyId.size() <= 80
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.direction is string && data.direction in ['LONG', 'SHORT', 'BOTH']
+        && data.executionTimeframe is string && data.executionTimeframe in ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d']
+        && data.activeInRadar is bool
+        && (!('verifiedEvR' in data) || (data.verifiedEvR is number && data.verifiedEvR >= -50 && data.verifiedEvR <= 50))
+        && (!('verifiedGrade' in data) || (data.verifiedGrade is string && data.verifiedGrade in ['A+', 'A', 'B', 'C', 'D', 'F']))
+        && data.specJson is string && data.specJson.size() >= 2 && data.specJson.size() <= 24000
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
     match /users/{userId} {
       allow get, list, delete: if isOwner(userId);
       allow create: if isOwner(userId) && isValidUserProfile(request.resource.data, userId);
@@ -107,6 +126,14 @@ service cloud.firestore {
         allow update: if isOwner(userId)
           && areImmutableFieldsUnchanged(['uid', 'alertId'])
           && isValidJournalDoc(request.resource.data, userId, alertId);
+      }
+
+      match /strategies/{strategyId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidStrategyVaultDoc(request.resource.data, userId, strategyId);
+        allow update: if isOwner(userId)
+          && areImmutableFieldsUnchanged(['uid', 'strategyId'])
+          && isValidStrategyVaultDoc(request.resource.data, userId, strategyId);
       }
     }
   }

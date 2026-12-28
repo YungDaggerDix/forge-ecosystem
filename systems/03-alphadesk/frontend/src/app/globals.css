@@ -955,6 +955,96 @@ body {
   max-height: 210px;
 }
 
+/* v3 Dual-Color 100% Directional Ratio Bar (Emerald Green vs Crimson Red) */
+.ratio-bar-wrap {
+  width: 100%;
+}
+
+.ratio-bar-track {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+
+.ratio-bar-long {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.78), #2dd49b);
+  box-shadow: inset 0 0 8px rgba(45, 212, 155, 0.35);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ratio-bar-divider {
+  width: 2px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.ratio-bar-short {
+  background: linear-gradient(90deg, #e54d5d, rgba(229, 77, 93, 0.75));
+  box-shadow: inset 0 0 8px rgba(229, 77, 93, 0.35);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* v3 Visual Multi-Stage Pipeline & Funnel Diagnostics */
+.stage-pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stage-node {
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--metal-accent-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stage-connector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 14px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.funnel-row {
+  display: grid;
+  grid-template-columns: 165px 1fr 78px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.funnel-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.funnel-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--metal-accent-dim), var(--metal-accent-strong));
+  transition: width 220ms ease;
+}
+
+.funnel-fill.bull {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), #2dd49b);
+}
+
+.funnel-fill.bear {
+  background: linear-gradient(90deg, rgba(229, 77, 93, 0.55), #e54d5d);
+}
+
 @media (max-width: 1080px) {
   .split-market,
   .split-2col,
@@ -963,5 +1053,8 @@ body {
   }
   .alien-workspace.dock-pinned {
     padding-top: 136px;
+  }
+  .funnel-row {
+    grid-template-columns: 120px 1fr 68px;
   }
 }

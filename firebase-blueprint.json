@@ -49,6 +49,24 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["uid", "alertId", "symbol", "direction", "entryPrice", "stopLoss", "status", "updatedAt"]
+    },
+    "StrategyVaultDoc": {
+      "title": "StrategyVaultDoc",
+      "description": "Synced user-built or promoted AlphaDesk strategy in the Strategy Vault.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "strategyId": { "type": "string" },
+        "name": { "type": "string" },
+        "direction": { "type": "string", "enum": ["LONG", "SHORT", "BOTH"] },
+        "executionTimeframe": { "type": "string" },
+        "activeInRadar": { "type": "boolean" },
+        "verifiedEvR": { "type": "number" },
+        "verifiedGrade": { "type": "string" },
+        "specJson": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "strategyId", "name", "direction", "executionTimeframe", "activeInRadar", "specJson", "updatedAt"]
     }
   },
   "firestore": {
@@ -63,6 +81,10 @@
     "/users/{userId}/journal/{alertId}": {
       "schema": { "$ref": "#/entities/JournalDoc" },
       "description": "Private owner-only trade accountability journal entries."
+    },
+    "/users/{userId}/strategies/{strategyId}": {
+      "schema": { "$ref": "#/entities/StrategyVaultDoc" },
+      "description": "Private owner-only Strategy Vault specs and Trigger Radar arming state."
     }
   }
 }
