@@ -1,0 +1,17 @@
+# Copy this file to C:\Users\<YourWindowsUsername>\.wslconfig
+# Tuned for: Windows 11 Pro | AMD Ryzen 7 9700X (8C/16T) | 32GB DDR5 | RTX 5060 Ti 16GB | 1TB NVMe + 500GB Plex HDD
+# Apply with PowerShell: wsl --shutdown
+
+[wsl2]
+# Leave 12 GB RAM for Windows 11, browser, and Plex Media Server
+memory=20GB
+# Leave 4 logical threads for Windows UI & Plex transcoding
+processors=12
+swap=8GB
+localhostForwarding=true
+nestedVirtualization=true
+
+[experimental]
+# Automatically return idle Docker/DuckDB cache RAM back to Windows 11
+autoMemoryReclaim=gradual
+sparseVhd=true

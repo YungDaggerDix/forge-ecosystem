@@ -1,0 +1,71 @@
+name: forge-ecosystem
+
+services:
+  alphadesk-backend:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.alphadesk-backend
+    container_name: forge-alphadesk-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - ALPHADESK_ENV=${ALPHADESK_ENV:-local}
+      - ALPHADESK_DATA_DIR=/data/alphadesk
+      - ALPHADESK_MAX_LAKEHOUSE_GB=${ALPHADESK_MAX_LAKEHOUSE_GB:-45}
+      - MESHGPU_MODE=${MESHGPU_MODE:-local_first_cloud_fallback}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:14b}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      - EXCHANGE_PRIORITY=${EXCHANGE_PRIORITY:-binance,okx,hyperliquid,coinbase,kraken}
+      - RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-12}
+    volumes:
+      - alphadesk_data:/data/alphadesk
+    restart: unless-stopped
+    profiles: ["cloud-dev", "gpu-5060ti"]
+
+  alphadesk-frontend:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.alphadesk-frontend
+    container_name: forge-alphadesk-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    depends_on:
+      - alphadesk-backend
+    restart: unless-stopped
+    profiles: ["cloud-dev", "gpu-5060ti"]
+
+  # Activated ONLY on the home RTX 5060 Ti 16GB PC via:
+  # docker compose -f infra/docker-compose.yml --profile gpu-5060ti up -d
+  ollama:
+    image: ollama/ollama:latest
+    container_name: forge-ollama
+    ports:
+      - "11434:11434"
+    environment:
+      - OLLAMA_KEEP_ALIVE=10m
+      - OLLAMA_MAX_LOADED_MODELS=2
+      - OLLAMA_NUM_PARALLEL=2
+      - OLLAMA_FLASH_ATTENTION=1
+    volumes:
+      - ollama_models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    profiles: ["gpu-5060ti"]
+
+volumes:
+  alphadesk_data:
+  ollama_models:

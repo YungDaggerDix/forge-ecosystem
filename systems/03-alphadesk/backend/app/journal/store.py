@@ -1,0 +1,285 @@
+"""Zero-dependency SQLite persistence layer for AlphaDesk Quant."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from app.config import settings
+from app.strategy.dsl import get_builtin_strategies
+from packages.shared_schemas.alphadesk import (
+    BacktestReport,
+    StrategySpec,
+    TradeSetupAlert,
+    TraderProfile,
+    WatchlistItem,
+)
+
+
+DEFAULT_WATCHLIST: list[tuple[str, str, str]] = [
+    ("BTCUSDT", "Core Majors", "Primary 30m/4h intraday trend & continuation focus"),
+    ("ETHUSDT", "Core Majors", "High-beta BTC follower; watch ETH/BTC relative strength"),
+    ("SOLUSDT", "High Momentum", "Strong intraday trend continuation volatility"),
+    ("BNBUSDT", "Core Majors", "Exchange token; tight structure & clean EMA trends"),
+    ("XRPUSDT", "High Momentum", "Event-driven liquidity sweeps & range expansions"),
+    ("LINKUSDT", "DeFi / Infra", "Clean 4H key-level breakouts"),
+    ("AVAXUSDT", "High Momentum", "High-ATR continuation setups"),
+    ("SUIUSDT", "High Momentum", "Strong intraday momentum beta"),
+]
+
+
+class AlphaDeskStore:
+    """Thread-safe local SQLite store (zero setup required on cloud or Windows 11 WSL2)."""
+
+    def __init__(self, db_path: Path | None = None) -> None:
+        self.db_path = db_path or settings.sqlite_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path.as_posix(), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS watchlist (
+                    symbol TEXT PRIMARY KEY,
+                    exchange TEXT NOT NULL DEFAULT 'auto',
+                    group_name TEXT NOT NULL DEFAULT 'Core Majors',
+                    notes TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS strategies (
+                    strategy_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS trader_profiles (
+                    profile_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS trade_alerts (
+                    alert_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    candle_time_ms INTEGER NOT NULL,
+                    strategy_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_alerts_symbol_time ON trade_alerts(symbol, candle_time_ms);
+
+                CREATE TABLE IF NOT EXISTS backtest_runs (
+                    run_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    strategy_id TEXT NOT NULL,
+                    ev_r REAL NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                """
+            )
+            # Seed default watchlist if empty
+            count = conn.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0]
+            if count == 0:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO watchlist(symbol, group_name, notes) VALUES (?, ?, ?)",
+                    DEFAULT_WATCHLIST,
+                )
+
+            # Seed built-in strategies if missing
+            for sid, spec in get_builtin_strategies().items():
+                conn.execute(
+                    "INSERT OR IGNORE INTO strategies(strategy_id, name, payload_json) VALUES (?, ?, ?)",
+                    (sid, spec.name, spec.model_dump_json()),
+                )
+
+            # Seed default trader profile
+            p_count = conn.execute("SELECT COUNT(*) FROM trader_profiles").fetchone()[0]
+            if p_count == 0:
+                default_profile = TraderProfile()
+                conn.execute(
+                    "INSERT INTO trader_profiles(profile_id, payload_json) VALUES (?, ?)",
+                    (default_profile.profile_id, default_profile.model_dump_json()),
+                )
+
+    # --- Watchlist ---
+    def list_watchlist(self) -> list[WatchlistItem]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT symbol, exchange, group_name, notes FROM watchlist ORDER BY rowid ASC").fetchall()
+        return [
+            WatchlistItem(symbol=r["symbol"], exchange=r["exchange"], group_name=r["group_name"], notes=r["notes"])
+            for r in rows
+        ]
+
+    def upsert_watchlist_item(self, item: WatchlistItem) -> WatchlistItem:
+        sym = item.symbol.upper().replace("-", "").replace("/", "")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO watchlist(symbol, exchange, group_name, notes) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(symbol) DO UPDATE SET exchange=excluded.exchange, group_name=excluded.group_name, notes=excluded.notes",
+                (sym, item.exchange, item.group_name, item.notes),
+            )
+        item.symbol = sym
+        return item
+
+    def delete_watchlist_item(self, symbol: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM watchlist WHERE symbol = ?", (symbol.upper(),))
+            return cur.rowcount > 0
+
+    # --- Strategies ---
+    def list_strategies(self) -> list[StrategySpec]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT payload_json FROM strategies ORDER BY updated_at DESC").fetchall()
+        return [StrategySpec.model_validate_json(r["payload_json"]) for r in rows]
+
+    def get_strategy(self, strategy_id: str) -> StrategySpec | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT payload_json FROM strategies WHERE strategy_id = ?", (strategy_id,)).fetchone()
+        return StrategySpec.model_validate_json(row["payload_json"]) if row else None
+
+    def save_strategy(self, spec: StrategySpec) -> StrategySpec:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO strategies(strategy_id, name, payload_json, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(strategy_id) DO UPDATE SET name=excluded.name, payload_json=excluded.payload_json, updated_at=CURRENT_TIMESTAMP",
+                (spec.strategy_id, spec.name, spec.model_dump_json()),
+            )
+        return spec
+
+    # --- Trader Profile ---
+    def get_profile(self, profile_id: str = "default") -> TraderProfile:
+        with self._connect() as conn:
+            row = conn.execute("SELECT payload_json FROM trader_profiles WHERE profile_id = ?", (profile_id,)).fetchone()
+        if not row:
+            p = TraderProfile(profile_id=profile_id)
+            self.save_profile(p)
+            return p
+        return TraderProfile.model_validate_json(row["payload_json"])
+
+    def save_profile(self, profile: TraderProfile) -> TraderProfile:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO trader_profiles(profile_id, payload_json, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(profile_id) DO UPDATE SET payload_json=excluded.payload_json, updated_at=CURRENT_TIMESTAMP",
+                (profile.profile_id, profile.model_dump_json()),
+            )
+        return profile
+
+    # --- Alerts / Trade Journal ---
+    def save_alert(self, alert: TradeSetupAlert) -> TradeSetupAlert:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO trade_alerts(alert_id, created_at, candle_time_ms, strategy_id, symbol, timeframe, status, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(alert_id) DO UPDATE SET status=excluded.status, payload_json=excluded.payload_json",
+                (
+                    alert.alert_id,
+                    alert.created_at.isoformat(),
+                    alert.candle_time_ms,
+                    alert.strategy_id,
+                    alert.symbol.upper(),
+                    alert.timeframe,
+                    alert.status,
+                    alert.model_dump_json(),
+                ),
+            )
+        return alert
+
+    def get_alert(self, alert_id: str) -> TradeSetupAlert | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT payload_json FROM trade_alerts WHERE alert_id = ?", (alert_id,)).fetchone()
+        return TradeSetupAlert.model_validate_json(row["payload_json"]) if row else None
+
+    def list_alerts(self, limit: int = 100, symbol: str | None = None) -> list[TradeSetupAlert]:
+        with self._connect() as conn:
+            if symbol:
+                rows = conn.execute(
+                    "SELECT payload_json FROM trade_alerts WHERE symbol = ? ORDER BY candle_time_ms DESC LIMIT ?",
+                    (symbol.upper(), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT payload_json FROM trade_alerts ORDER BY candle_time_ms DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [TradeSetupAlert.model_validate_json(r["payload_json"]) for r in rows]
+
+    def alert_exists_for_candle(self, strategy_id: str, symbol: str, candle_time_ms: int) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM trade_alerts WHERE strategy_id = ? AND symbol = ? AND candle_time_ms = ? LIMIT 1",
+                (strategy_id, symbol.upper(), candle_time_ms),
+            ).fetchone()
+        return row is not None
+
+    # --- Backtest History ---
+    def save_backtest(self, report: BacktestReport) -> BacktestReport:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO backtest_runs(run_id, created_at, symbol, strategy_id, ev_r, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(run_id) DO UPDATE SET payload_json=excluded.payload_json",
+                (
+                    report.run_id,
+                    report.created_at.isoformat(),
+                    report.symbol,
+                    report.strategy.strategy_id,
+                    report.expected_value_r,
+                    report.model_dump_json(),
+                ),
+            )
+        return report
+
+    def list_backtests(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT run_id, created_at, symbol, strategy_id, ev_r, payload_json "
+                "FROM backtest_runs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        summaries: list[dict[str, Any]] = []
+        for r in rows:
+            data = json.loads(r["payload_json"])
+            summaries.append(
+                {
+                    "run_id": r["run_id"],
+                    "created_at": r["created_at"],
+                    "symbol": r["symbol"],
+                    "strategy_id": r["strategy_id"],
+                    "strategy_name": data.get("strategy", {}).get("name", r["strategy_id"]),
+                    "execution_timeframe": data.get("execution_timeframe"),
+                    "htf_timeframe": data.get("htf_timeframe"),
+                    "total_trades": data.get("total_trades", 0),
+                    "win_rate_pct": data.get("win_rate_pct", 0.0),
+                    "expected_value_r": data.get("expected_value_r", 0.0),
+                    "profit_factor": data.get("profit_factor", 0.0),
+                    "max_drawdown_pct": data.get("max_drawdown_pct", 0.0),
+                    "ev_grade": data.get("ev_grade", "C"),
+                }
+            )
+        return summaries
+
+    def get_latest_backtest(self, symbol: str | None = None) -> BacktestReport | None:
+        with self._connect() as conn:
+            if symbol:
+                row = conn.execute(
+                    "SELECT payload_json FROM backtest_runs WHERE symbol = ? ORDER BY created_at DESC LIMIT 1",
+                    (symbol.upper(),),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT payload_json FROM backtest_runs ORDER BY created_at DESC LIMIT 1"
+                ).fetchone()
+        return BacktestReport.model_validate_json(row["payload_json"]) if row else None
