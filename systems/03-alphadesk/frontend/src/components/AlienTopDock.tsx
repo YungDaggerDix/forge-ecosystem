@@ -48,6 +48,10 @@ interface AlienTopDockProps {
   pinned: boolean;
   onTogglePinned: () => void;
   health: HealthSnapshot | null;
+  authEmail?: string | null;
+  authFallbackUrl?: string | null;
+  onSignIn?: () => void;
+  onSignOut?: () => void;
 }
 
 export default function AlienTopDock({
@@ -61,6 +65,10 @@ export default function AlienTopDock({
   pinned,
   onTogglePinned,
   health,
+  authEmail,
+  authFallbackUrl,
+  onSignIn,
+  onSignOut,
 }: AlienTopDockProps) {
   const [hovered, setHovered] = useState(false);
   const [showAddMenu, setShowAddMenu] = useState(false);
@@ -179,6 +187,36 @@ export default function AlienTopDock({
             </div>
 
             <div className="dock-controls">
+              {authEmail ? (
+                <button
+                  id="btn-firebase-signout"
+                  className="btn btn-sm btn-bull mono"
+                  onClick={onSignOut}
+                  title={`Cloud synced as ${authEmail} — click to sign out`}
+                >
+                  SYNC: {authEmail.split("@")[0].slice(0, 10)}
+                </button>
+              ) : authFallbackUrl ? (
+                <a
+                  href={authFallbackUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm btn-amber mono"
+                  style={{ textDecoration: "none" }}
+                >
+                  Open in Browser to Sign In
+                </a>
+              ) : (
+                <button
+                  id="btn-firebase-signin"
+                  className="btn btn-sm mono"
+                  onClick={onSignIn}
+                  title="Sign in with Google to sync Watchlist, Profile & Journal to Firestore"
+                >
+                  Google Sync
+                </button>
+              )}
+
               {/* Black/Silver vs Black/Gold Metallic Switch */}
               <div className="seg-group" role="group" aria-label="Metallic Theme Switch">
                 <button

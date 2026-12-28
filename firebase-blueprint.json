@@ -1,0 +1,68 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated AlphaDesk trader account preferences and risk defaults.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "tradingStyle": { "type": "string", "enum": ["SCALP", "INTRADAY", "SWING"] },
+        "accountEquityUsd": { "type": "number" },
+        "riskPerTradePct": { "type": "number" },
+        "theme": { "type": "string", "enum": ["obsidian-silver", "obsidian-gold"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "tradingStyle", "accountEquityUsd", "riskPerTradePct", "theme", "createdAt", "updatedAt"]
+    },
+    "WatchlistDoc": {
+      "title": "WatchlistDoc",
+      "description": "Synced personal crypto watchlist pair.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "symbol": { "type": "string" },
+        "groupName": { "type": "string" },
+        "notes": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "symbol", "groupName", "updatedAt"]
+    },
+    "JournalDoc": {
+      "title": "JournalDoc",
+      "description": "Synced Taken / Missed Trade / Didn't Take or Manual Entered Trade record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "alertId": { "type": "string" },
+        "symbol": { "type": "string" },
+        "direction": { "type": "string", "enum": ["LONG", "SHORT"] },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "status": { "type": "string" },
+        "skipReason": { "type": "string" },
+        "shadowOutcomeR": { "type": "number" },
+        "actualR": { "type": "number" },
+        "notes": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "alertId", "symbol", "direction", "entryPrice", "stopLoss", "status", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only AlphaDesk trader profile."
+    },
+    "/users/{userId}/watchlist/{symbol}": {
+      "schema": { "$ref": "#/entities/WatchlistDoc" },
+      "description": "Private owner-only synced crypto watchlist items."
+    },
+    "/users/{userId}/journal/{alertId}": {
+      "schema": { "$ref": "#/entities/JournalDoc" },
+      "description": "Private owner-only trade accountability journal entries."
+    }
+  }
+}

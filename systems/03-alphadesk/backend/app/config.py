@@ -7,17 +7,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+def _default_data_dir() -> Path:
+    env_dir = os.getenv("ALPHADESK_DATA_DIR")
+    if env_dir:
+        return Path(env_dir)
+    resolved = Path(__file__).resolve()
+    root = resolved.parents[4] if len(resolved.parents) > 4 else resolved.parents[-1]
+    return root / "data" / "alphadesk"
+
+
 @dataclass
 class Settings:
     env: str = field(default_factory=lambda: os.getenv("ALPHADESK_ENV", "cloud-dev"))
-    data_dir: Path = field(
-        default_factory=lambda: Path(
-            os.getenv(
-                "ALPHADESK_DATA_DIR",
-                str(Path(__file__).resolve().parents[4] / "data" / "alphadesk"),
-            )
-        )
-    )
+    data_dir: Path = field(default_factory=_default_data_dir)
     max_lakehouse_gb: float = field(
         default_factory=lambda: float(os.getenv("ALPHADESK_MAX_LAKEHOUSE_GB", "45.0"))
     )

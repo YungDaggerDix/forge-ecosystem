@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { User } from "firebase/auth";
 import AlienTopDock, { type WorkspaceTab } from "@/components/AlienTopDock";
 import BacktestLabView from "@/components/BacktestLabView";
 import ConsultantOpsView from "@/components/ConsultantOpsView";
@@ -9,6 +10,12 @@ import NewsMacroView from "@/components/NewsMacroView";
 import ScannerView from "@/components/ScannerView";
 import WatchlistView from "@/components/WatchlistView";
 import { apiFetch } from "@/lib/api";
+import {
+  saveUserProfileCloud,
+  signInWithGooglePopup,
+  signOutFirebase,
+  subscribeAuth,
+} from "@/lib/firebase";
 import type { AlienTheme, DeskKind, HealthSnapshot } from "@/lib/types";
 
 const INITIAL_TABS: WorkspaceTab[] = [
@@ -37,14 +44,31 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
   });
   const [selectedSymbol, setSelectedSymbol] = useState("BTCUSDT");
   const [theme, setTheme] = useState<AlienTheme>("obsidian-silver");
-  // Default to Auto-Hide hover-reveal alien dock (user can 1-click Pin anytime)
   const [dockPinned, setDockPinned] = useState<boolean>(false);
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [incomingAIPrompt, setIncomingAIPrompt] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+    if (authUser) {
+      saveUserProfileCloud(authUser, {
+        tradingStyle: "INTRADAY",
+        accountEquityUsd: 10000,
+        riskPerTradePct: 1.0,
+        theme,
+      }).catch(() => {});
+    }
+  }, [theme, authUser]);
+
+  useEffect(() => {
+    const unsub = subscribeAuth((user) => {
+      setAuthUser(user);
+      if (user) setAuthFallbackUrl(null);
+    });
+    return () => unsub();
+  }, []);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -61,13 +85,37 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
     return () => clearInterval(timer);
   }, [loadHealth]);
 
-  const handleAddTab = useCallback((kind: DeskKind) => {
-    const count = tabs.filter((t) => t.kind === kind).length + 1;
-    const newId = `tab-${kind}-${Date.now().toString(36)}`;
-    const title = count > 1 ? `${KIND_LABELS[kind]} #${count}` : KIND_LABELS[kind];
-    setTabs((prev) => [...prev, { id: newId, kind, title }]);
-    setActiveTabId(newId);
-  }, [tabs]);
+  const handleSignIn = useCallback(async () => {
+    const res = await signInWithGooglePopup();
+    if (res.user) {
+      setAuthUser(res.user);
+      setAuthFallbackUrl(null);
+      saveUserProfileCloud(res.user, {
+        tradingStyle: "INTRADAY",
+        accountEquityUsd: 10000,
+        riskPerTradePct: 1.0,
+        theme,
+      }).catch(() => {});
+    } else if (res.fallbackUrl) {
+      setAuthFallbackUrl(res.fallbackUrl);
+    }
+  }, [theme]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutFirebase();
+    setAuthUser(null);
+  }, []);
+
+  const handleAddTab = useCallback(
+    (kind: DeskKind) => {
+      const count = tabs.filter((t) => t.kind === kind).length + 1;
+      const newId = `tab-${kind}-${Date.now().toString(36)}`;
+      const title = count > 1 ? `${KIND_LABELS[kind]} #${count}` : KIND_LABELS[kind];
+      setTabs((prev) => [...prev, { id: newId, kind, title }]);
+      setActiveTabId(newId);
+    },
+    [tabs]
+  );
 
   const handleCloseTab = useCallback(
     (id: string) => {
@@ -113,9 +161,12 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
         pinned={dockPinned}
         onTogglePinned={() => setDockPinned((v) => !v)}
         health={health}
+        authEmail={authUser?.email || null}
+        authFallbackUrl={authFallbackUrl}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
       />
 
-      {/* Persistent Multi-Tab Viewport: keeps every open tab's charts, forms & backtests alive */}
       <main className={`alien-workspace ${dockPinned ? "dock-pinned" : ""}`}>
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;

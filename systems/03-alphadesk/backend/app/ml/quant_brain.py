@@ -11,9 +11,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import lightgbm as lgb
+try:
+    import lightgbm as lgb
+except Exception:  # Slim runtimes without libgomp fall back to sklearn HistGradientBoostingClassifier
+    lgb = None  # type: ignore[assignment]
 import numpy as np
 import polars as pl
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import brier_score_loss, roc_auc_score
 
 from app.config import settings
@@ -284,21 +288,30 @@ class QuantMLBrain:
             "n_jobs": -1,
         }
 
+        def _make_clf():
+            if lgb is not None:
+                return lgb.LGBMClassifier(**params)
+            return HistGradientBoostingClassifier(max_iter=140, learning_rate=0.05, max_leaf_nodes=24, random_state=42)
+
         for tr_idx, va_idx in splits:
             if len(np.unique(y_all[va_idx])) < 2 or len(np.unique(y_all[tr_idx])) < 2:
                 continue
-            clf = lgb.LGBMClassifier(**params)
+            clf = _make_clf()
             clf.fit(X_all[tr_idx], y_all[tr_idx])
             probs = clf.predict_proba(X_all[va_idx])[:, 1]
             aucs.append(float(roc_auc_score(y_all[va_idx], probs)))
             briers.append(float(brier_score_loss(y_all[va_idx], probs)))
 
         # Fit final model on full purged dataset
-        final_clf = lgb.LGBMClassifier(**params)
+        final_clf = _make_clf()
         final_clf.fit(X_all, y_all)
         self.model = final_clf
 
-        raw_imp = final_clf.feature_importances_.astype(float)
+        if hasattr(final_clf, "feature_importances_"):
+            raw_imp = final_clf.feature_importances_.astype(float)
+        else:
+            raw_imp = np.abs(np.corrcoef(X_all.T, y_all)[:-1, -1])
+            raw_imp = np.nan_to_num(raw_imp, nan=0.0)
         imp_sum = max(float(np.sum(raw_imp)), 1.0)
         top_importances = {
             name: round(float(val / imp_sum), 4)

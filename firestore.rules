@@ -1,0 +1,113 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection /users/{userId} -> fields: uid (string, required, immutable, == userId), displayName (string, optional, <= 120),
+//   email (string, optional, valid email, <= 320), tradingStyle (string, required, SCALP|INTRADAY|SWING),
+//   accountEquityUsd (number, required, > 0 && <= 100000000), riskPerTradePct (number, required, > 0 && <= 10),
+//   theme (string, required, obsidian-silver|obsidian-gold), createdAt (string, required, immutable, <= 40), updatedAt (string, required, <= 40)
+// - Subcollection /users/{userId}/watchlist/{symbol} -> fields: uid (string, required, immutable, == userId),
+//   symbol (string, required, == symbol, <= 20), groupName (string, required, <= 60), notes (string, optional, <= 500), updatedAt (string, required, <= 40)
+// - Subcollection /users/{userId}/journal/{alertId} -> fields: uid (string, required, immutable, == userId),
+//   alertId (string, required, == alertId, <= 64), symbol (string, required, <= 20), direction (string, required, LONG|SHORT),
+//   entryPrice (number, required, > 0), stopLoss (number, required, > 0), status (string, required, valid enum),
+//   skipReason (string, optional, <= 40), shadowOutcomeR (number, optional), actualR (number, optional), notes (string, optional, <= 1000), updatedAt (string, required, <= 40)
+//
+// Access Matrix:
+// - /users/{userId}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId); deny all other principals.
+// - /users/{userId}/watchlist/{symbol}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId).
+// - /users/{userId}/journal/{alertId}: get, list, create, update, delete -> Owner ONLY (request.auth.uid == userId).
+// - All other paths: implicitly denied.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidIsoTimestamp(ts) {
+      return ts is string
+        && ts.size() >= 20
+        && ts.size() <= 40
+        && ts.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}([.]\\d{1,6})?Z$");
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'tradingStyle', 'accountEquityUsd', 'riskPerTradePct', 'theme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'tradingStyle', 'accountEquityUsd', 'riskPerTradePct', 'theme', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('email' in data) || data.email == '' || isValidEmail(data.email))
+        && data.tradingStyle is string && data.tradingStyle in ['SCALP', 'INTRADAY', 'SWING']
+        && data.accountEquityUsd is number && data.accountEquityUsd > 0 && data.accountEquityUsd <= 100000000
+        && data.riskPerTradePct is number && data.riskPerTradePct > 0 && data.riskPerTradePct <= 10
+        && data.theme is string && data.theme in ['obsidian-silver', 'obsidian-gold']
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidWatchlistDoc(data, userId, symbolId) {
+      return data.keys().hasAll(['uid', 'symbol', 'groupName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'symbol', 'groupName', 'notes', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.symbol is string && data.symbol == symbolId && data.symbol.size() >= 3 && data.symbol.size() <= 20
+        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 60
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidJournalDoc(data, userId, alertId) {
+      return data.keys().hasAll(['uid', 'alertId', 'symbol', 'direction', 'entryPrice', 'stopLoss', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'alertId', 'symbol', 'direction', 'entryPrice', 'stopLoss', 'status', 'skipReason', 'shadowOutcomeR', 'actualR', 'notes', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.alertId is string && data.alertId == alertId && data.alertId.size() >= 2 && data.alertId.size() <= 64
+        && data.symbol is string && data.symbol.size() >= 3 && data.symbol.size() <= 20
+        && data.direction is string && data.direction in ['LONG', 'SHORT']
+        && data.entryPrice is number && data.entryPrice > 0 && data.entryPrice <= 100000000
+        && data.stopLoss is number && data.stopLoss > 0 && data.stopLoss <= 100000000
+        && data.status is string && data.status in ['ALERTED', 'TAKEN', 'CLOSED_WIN', 'CLOSED_LOSS', 'CLOSED_BE', 'MISSED_TRADE', 'DIDNT_TAKE', 'INVALIDATED']
+        && (!('skipReason' in data) || (data.skipReason is string && data.skipReason.size() <= 40))
+        && (!('shadowOutcomeR' in data) || (data.shadowOutcomeR is number && data.shadowOutcomeR >= -20 && data.shadowOutcomeR <= 100))
+        && (!('actualR' in data) || (data.actualR is number && data.actualR >= -20 && data.actualR <= 100))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && isValidUserProfile(request.resource.data, userId);
+
+      match /watchlist/{symbol} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidWatchlistDoc(request.resource.data, userId, symbol);
+        allow update: if isOwner(userId)
+          && areImmutableFieldsUnchanged(['uid', 'symbol'])
+          && isValidWatchlistDoc(request.resource.data, userId, symbol);
+      }
+
+      match /journal/{alertId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidJournalDoc(request.resource.data, userId, alertId);
+        allow update: if isOwner(userId)
+          && areImmutableFieldsUnchanged(['uid', 'alertId'])
+          && isValidJournalDoc(request.resource.data, userId, alertId);
+      }
+    }
+  }
+}
