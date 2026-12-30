@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Copy, KeyRound, PackagePlus, Search, Share2, ShieldCheck, Sparkles } from "lucide-react";
 
+import { FoundryHeader, useFoundryMode } from "@/components/SpiderWebPrimitives";
+
 interface EntitlementRow {
   entitlement_id: string;
   lid: string;
@@ -15,6 +17,7 @@ interface EntitlementRow {
 }
 
 export default function CustomerPortalPage() {
+  const [mode, toggleMode] = useFoundryMode();
   const [tab, setTab] = useState<"lookup" | "verify" | "affiliate" | "autoship">("lookup");
 
   // Email Lookup
@@ -31,7 +34,7 @@ export default function CustomerPortalPage() {
 
   // AutoShipper + LaunchKit
   const [repoPath, setRepoPath] = useState("systems/01-apexaudit");
-  const [shipSlug, setShipSlug] = useState("apexaudit");
+  const [shipSlug, setShipSlug] = useState("outreachaudit");
   const [shipPrice, setShipPrice] = useState(49);
   const [shipOut, setShipOut] = useState<{ yaml: string; detected_api_routes: number } | null>(null);
   const [launchKit, setLaunchKit] = useState<Record<string, unknown> | null>(null);
@@ -78,20 +81,26 @@ export default function CustomerPortalPage() {
   }
 
   return (
-    <div className="fl-shell" data-fl-theme="suite_light">
-      <header className="fl-nav">
-        <div className="fl-nav-inner">
-          <Link href="/" className="fl-brand">
-            <ArrowLeft size={15} /> Back to ForgeLaunch
-          </Link>
+    <div className="fl-shell" data-fl-theme="foundry_dark" data-fl-mode={mode}>
+      <FoundryHeader
+        brandSlug="foundry"
+        brandName="Foundry Portal"
+        backToSuite
+        mode={mode}
+        onToggleMode={toggleMode}
+        links={[
+          { href: "/", label: "Catalog" },
+          { href: "/analytics", label: "Analytics" },
+        ]}
+        actions={
           <div className="fl-seg">
             <button className={tab === "lookup" ? "active" : ""} onClick={() => setTab("lookup")}>My Licenses</button>
             <button className={tab === "verify" ? "active" : ""} onClick={() => setTab("verify")}>Verify Key</button>
-            <button className={tab === "affiliate" ? "active" : ""} onClick={() => setTab("affiliate")}>Affiliates (20%)</button>
+            <button className={tab === "affiliate" ? "active" : ""} onClick={() => setTab("affiliate")}>Affiliates</button>
             <button className={tab === "autoship" ? "active" : ""} onClick={() => setTab("autoship")}>AutoShipper</button>
           </div>
-        </div>
-      </header>
+        }
+      />
 
       <main className="fl-container" style={{ paddingTop: "48px", paddingBottom: "72px", maxWidth: "860px" }}>
         {tab === "lookup" && (

@@ -308,6 +308,12 @@ def audit_html_snapshot(
         "Verified 5-Star Client Support",
     ]
 
+    from packages.spiderweb import default_preset_for_domain, detect_niche_archetype, spiderweb_audit_html
+
+    sw_eval = spiderweb_audit_html(html, url=clean_url)
+    detected_arch = detect_niche_archetype(niche, html)
+    rec_preset = default_preset_for_domain(domain)
+
     flaws.sort(key=lambda x: {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}.get(x["severity"], 4))
     return {
         "audit_id": f"aud_{uuid.uuid4().hex[:10]}",
@@ -319,10 +325,13 @@ def audit_html_snapshot(
         "ttfb_ms": round(ttfb_ms, 1),
         "payload_kb": payload_kb,
         "overall_score": overall,
-        "projected_after_score": min(98, max(92, overall + 38)),
+        "projected_after_score": min(99, max(94, overall + 42)),
         "grade": grade,
         "vector_scores": scores,
         "detected_stack": detected_stack,
+        "detected_archetype": detected_arch,
+        "recommended_preset": rec_preset,
+        "spiderweb_ui": sw_eval,
         "flaw_count": len(flaws),
         "critical_count": sum(1 for f in flaws if f["severity"] == "CRITICAL"),
         "flaws": flaws,

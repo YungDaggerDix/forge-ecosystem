@@ -40,23 +40,24 @@ def _build_test_client(tmp_path: Path) -> TestClient:
 def test_apexaudit_full_agency_pipeline_usd_and_scrubbed(tmp_path: Path) -> None:
     client = _build_test_client(tmp_path)
 
-    # Health check
-    h = client.get("/api/apexaudit/health")
+    # Health check (both primary /api/outreachaudit and backward-compatible /api/apexaudit)
+    h = client.get("/api/outreachaudit/health")
     assert h.status_code == 200
     assert h.json()["currency"] == "USD"
-    assert len(h.json()["subsystems"]) == 10
+    assert h.json()["archetypes_count"] == 10 and h.json()["presets_count"] == 4
+    assert client.get("/api/apexaudit/health").status_code == 200
 
     # S1.1 Bulk URL / CSV import
     imp = client.post(
-        "/api/apexaudit/prospects/import-csv",
+        "/api/outreachaudit/prospects/import-csv",
         json={"csv_text": "name,url,city\nAcme Dental,acmedental.example,Austin\nPeak Solar,https://peaksolar.example,Denver"},
     )
     assert imp.status_code == 200
     assert imp.json()["count"] == 2
 
-    # S1.2 7-Vector DeepAudit + S1.3 USD LeakCalc + S1.4/S1.5 FixForge bundle
+    # S1.2 7-Vector DeepAudit + SpiderWeb UI Layer + S1.3 USD LeakCalc + WebRebuild bundle
     aud = client.post(
-        "/api/apexaudit/audit",
+        "/api/outreachaudit/audit",
         json={
             "url": "http://acmedental.example",
             "niche": "dentist",
@@ -69,7 +70,9 @@ def test_apexaudit_full_agency_pipeline_usd_and_scrubbed(tmp_path: Path) -> None
     data = aud.json()
     audit = data["audit"]
     assert audit["overall_score"] < 55
-    assert audit["projected_after_score"] >= 92
+    assert audit["projected_after_score"] >= 94
+    assert audit["spiderweb_ui"]["spiderweb_score"] < 50
+    assert audit["detected_archetype"] == "dental_medical"
     assert audit["roi_usd"]["currency"] == "USD"
     assert audit["roi_usd"]["estimated_monthly_leak_usd"] >= 1000
     assert audit["roi_usd"]["recommended_package"]["one_time_usd"] == 2400
@@ -77,17 +80,20 @@ def test_apexaudit_full_agency_pipeline_usd_and_scrubbed(tmp_path: Path) -> None
     token = audit["share_token"]
     audit_id = audit["audit_id"]
 
-    # S1.4 Interactive LivePreviewer HTML + S1.5 Embeddable JS Widget + RAG Receptionist
-    prev = client.get(f"/api/apexaudit/preview/{token}.html")
+    # Preset lock & multi-preset WebRebuild HTML rendering
+    lock = client.patch(f"/api/outreachaudit/report/{token}/preset", json={"archetype": "dental_medical", "preset": "obsidian"})
+    assert lock.status_code == 200 and lock.json()["selected_preset"] == "obsidian"
+
+    prev = client.get(f"/api/outreachaudit/preview/{token}.html?archetype=dental_medical&preset=obsidian")
     assert prev.status_code == 200
     assert "Acme Dental Studio" in prev.text
-    assert "ai-drawer" in prev.text
+    assert "sw-ai-drawer" in prev.text and "sw-mobile-dock" in prev.text
 
-    widget = client.get(f"/api/apexaudit/widget/{token}.js")
+    widget = client.get(f"/api/outreachaudit/widget/{token}.js")
     assert widget.status_code == 200
     assert "Acme Dental Studio" in widget.text
 
-    chat = client.post(f"/api/apexaudit/chatbot/{token}", json={"question": "How much does a quote cost?"})
+    chat = client.post(f"/api/outreachaudit/chatbot/{token}", json={"question": "How much does a quote cost?"})
     assert chat.status_code == 200
     assert "USD" in chat.json()["reply"]
 

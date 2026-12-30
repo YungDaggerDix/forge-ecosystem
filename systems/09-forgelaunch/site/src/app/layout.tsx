@@ -8,17 +8,17 @@ const newsreader = Newsreader({ subsets: ["latin"], variable: "--font-serif", di
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "ForgeLaunch — Open-Core Quant, Agency & Automation Software",
+  title: "Foundry — Open-Core Quant, Agency & Automation Software",
   description:
-    "Focused software tools built for performance, full self-hosting ownership, and transparent USD pricing. Instant Ed25519 license activation.",
+    "Focused tools built for speed, ownership, and flat USD pricing. Instant Ed25519 license keys for AlphaDesk, OutreachAudit, MacroPulse, and ChartForge.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${newsreader.variable} ${mono.variable}`}>
+    <html lang="en" data-fl-mode="dark" className={`${inter.variable} ${newsreader.variable} ${mono.variable}`}>
       <body>
         {children}
-        <Script src="/api/forgelaunch/pulse.js" data-product="forgelaunch" strategy="afterInteractive" />
+        <Script src="/api/forgelaunch/pulse.js" data-product="foundry" strategy="afterInteractive" />
       </body>
     </html>
   );

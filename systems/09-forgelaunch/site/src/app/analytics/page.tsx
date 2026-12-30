@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, BarChart3, FlaskConical } from "lucide-react";
 
+import { AnimatedNumber, FoundryHeader, useFoundryMode } from "@/components/SpiderWebPrimitives";
+
 interface PulseData {
   total_events: number;
   unique_visitors_today: number;
@@ -24,6 +26,7 @@ interface MrrData {
 }
 
 export default function AnalyticsPage() {
+  const [mode, toggleMode] = useFoundryMode();
   const [pulse, setPulse] = useState<PulseData | null>(null);
   const [mrr, setMrr] = useState<MrrData | null>(null);
 
@@ -33,15 +36,18 @@ export default function AnalyticsPage() {
   }, []);
 
   return (
-    <div className="fl-shell" data-fl-theme="suite_light">
-      <header className="fl-nav">
-        <div className="fl-nav-inner">
-          <Link href="/" className="fl-brand"><ArrowLeft size={15} /> Back to ForgeLaunch</Link>
-          <span className="fl-mono" style={{ fontSize: "12px", color: "var(--fl-muted)" }}>
-            PulseMetrics · SplitLab · USD MRR
-          </span>
-        </div>
-      </header>
+    <div className="fl-shell" data-fl-theme="foundry_dark" data-fl-mode={mode}>
+      <FoundryHeader
+        brandSlug="foundry"
+        brandName="Foundry Analytics"
+        backToSuite
+        mode={mode}
+        onToggleMode={toggleMode}
+        links={[
+          { href: "/", label: "Catalog" },
+          { href: "/portal", label: "Customer Portal" },
+        ]}
+      />
 
       <main className="fl-container" style={{ paddingTop: "44px", paddingBottom: "72px", display: "flex", flexDirection: "column", gap: "28px" }}>
         <div>
@@ -49,14 +55,20 @@ export default function AnalyticsPage() {
           <h1 className="fl-h2">PulseMetrics &amp; USD Revenue Dashboard</h1>
         </div>
 
+        {!mrr && !pulse && (
+          <div className="fl-card fl-mono" style={{ color: "var(--fl-muted)", fontSize: "13px" }}>
+            Loading telemetry &amp; USD revenue metrics...
+          </div>
+        )}
+
         {mrr && (
           <div className="fl-metrics-strip">
             <div className="fl-metric-cell">
-              <div className="fl-metric-val fl-mono" style={{ color: "var(--fl-signal)" }}>${mrr.mrr_usd.toLocaleString()}</div>
+              <div className="fl-metric-val" style={{ color: "var(--fl-signal)" }}><AnimatedNumber value={mrr.mrr_usd} prefix="$" decimals={mrr.mrr_usd % 1 ? 2 : 0} /></div>
               <div className="fl-metric-lbl">Monthly Recurring Revenue (USD)</div>
             </div>
             <div className="fl-metric-cell">
-              <div className="fl-metric-val fl-mono">${mrr.arr_usd.toLocaleString()}</div>
+              <div className="fl-metric-val"><AnimatedNumber value={mrr.arr_usd} prefix="$" /></div>
               <div className="fl-metric-lbl">Annual Run Rate (USD)</div>
             </div>
             <div className="fl-metric-cell">

@@ -55,7 +55,7 @@ class ConciergeBot:
         ctx = retrieve_manifest_context(self.catalog, question, product_slug=product_slug)
         context_block = "\n".join(f"- {c['text']}" for c in ctx)
         sys_prompt = (
-            "You are the ForgeLaunch Product Concierge. Answer concisely and professionally using ONLY "
+            "You are the Foundry Product Concierge. Answer concisely and professionally using ONLY "
             "the grounded product manifest context below. Quote all prices strictly in USD ($), never mention personal "
             "hardware specs, explain instant Ed25519 license activation and Docker self-hosting when asked, and never give financial advice.\n\n"
             f"GROUNDED CATALOG CONTEXT:\n{context_block}"
@@ -87,8 +87,8 @@ class ConciergeBot:
 
         if any(k in q for k in ("bundle", "all access", "all-access", "discount", "coupon")):
             return (
-                "The **Forge All-Access Pass ($69/mo USD or $55/mo billed annually)** issues a single wildcard `FORGE1` license key "
-                "that unlocks Pro tiers across **AlphaDesk Quant, ApexAudit / FixForge, MacroPulse, and ChartForge** simultaneously."
+                "The **Foundry All-Access Pass ($69/mo USD or $55/mo billed annually)** issues a single wildcard `FORGE1` license key "
+                "that unlocks Pro tiers across **AlphaDesk Quant, OutreachAudit, MacroPulse, and ChartForge** simultaneously."
             )
 
         if any(k in q for k in ("price", "cost", "tier", "plan", "free", "pro", "elite", "how much")):

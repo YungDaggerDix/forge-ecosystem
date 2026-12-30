@@ -101,10 +101,10 @@ def build_forgelaunch_router(data_dir: Path, mesh_router: MeshGPURouter | None =
             "products": [p.model_dump() for p in products],
             "all_access_bundle": {
                 "slug": "all-access",
-                "name": "Forge All-Access Pass",
+                "name": "Foundry All-Access Pass",
                 "price_usd": 69,
                 "annual_monthly_usd": 55,
-                "description": "One wildcard FORGE1 key unlocking Pro across every product in the suite.",
+                "description": "One wildcard FORGE1 key unlocking Pro across every product in the Foundry catalog.",
             },
             "gatekeeper": gatekeeper.status(),
         }

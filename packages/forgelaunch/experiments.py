@@ -23,11 +23,18 @@ DEFAULT_EXPERIMENTS: dict[str, dict[str, Any]] = {
             "B": {"headline": "Replace $240/mo of scattered trading tools with one quant terminal.", "cta": "Start Free — Upgrade for $19/mo"},
         },
     },
-    "apexaudit_hero": {
-        "product": "apexaudit",
+    "outreachaudit_hero": {
+        "product": "outreachaudit",
         "variants": {
-            "A": {"headline": "Find broken websites, build live fixed previews, and close clients faster.", "cta": "Run Free Website Audit"},
-            "B": {"headline": "Turn website audits into $2,500+ client retainers in under 60 seconds.", "cta": "Launch ApexAudit Studio"},
+            "A": {"headline": "Turn website audits into $2,500+ client retainers in under 60 seconds.", "cta": "Launch OutreachAudit Studio"},
+            "B": {"headline": "Find broken websites, build 4 live concepts, and close clients faster.", "cta": "Run Free Website Audit"},
+        },
+    },
+    "apexaudit_hero": {
+        "product": "outreachaudit",
+        "variants": {
+            "A": {"headline": "Turn website audits into $2,500+ client retainers in under 60 seconds.", "cta": "Launch OutreachAudit Studio"},
+            "B": {"headline": "Find broken websites, build 4 live concepts, and close clients faster.", "cta": "Run Free Website Audit"},
         },
     },
 }

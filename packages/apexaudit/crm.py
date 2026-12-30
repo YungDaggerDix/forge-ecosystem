@@ -37,10 +37,10 @@ class ApexCRMStore:
                 "deals": {},
                 "suppression_list": [],
                 "agency_brand": {
-                    "agency_name": "ApexAudit Studio",
+                    "agency_name": "OutreachAudit Studio",
                     "sender_name": "Alex",
-                    "accent_color": "#047857",
-                    "opt_out_email": "optout@apexaudit.app",
+                    "accent_color": "#10b981",
+                    "opt_out_email": "optout@outreachaudit.app",
                 },
             }
         )
@@ -94,6 +94,23 @@ class ApexCRMStore:
 
     def get_audit(self, audit_id: str) -> dict[str, Any] | None:
         return self.state.get("audits", {}).get(audit_id)
+
+    def set_report_preset(self, token: str, *, archetype: str | None = None, preset: str | None = None) -> dict[str, Any]:
+        audit = self.get_audit_by_token(token)
+        if not audit:
+            raise KeyError(f"Report token '{token}' not found.")
+        if archetype:
+            audit["selected_archetype"] = archetype
+        if preset:
+            audit["selected_preset"] = preset
+        deal = next((d for d in self.state.get("deals", {}).values() if d.get("share_token") == token), None)
+        if deal:
+            if archetype:
+                deal["selected_archetype"] = archetype
+            if preset:
+                deal["selected_preset"] = preset
+        self._save()
+        return audit
 
     def list_audits(self) -> list[dict[str, Any]]:
         rows = list(self.state.get("audits", {}).values())

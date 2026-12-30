@@ -106,7 +106,7 @@ class ForgeCatalog:
                 if isinstance(raw, dict):
                     manifest = ProductManifest.model_validate(raw)
                     loaded[manifest.slug] = manifest
-        priority = {"alphadesk": 0, "apexaudit": 1, "macropulse": 2, "chartforge": 3}
+        priority = {"alphadesk": 0, "outreachaudit": 1, "macropulse": 2, "chartforge": 3}
         ordered = sorted(loaded.values(), key=lambda m: (priority.get(m.slug, 9), m.name))
         self._manifests = {m.slug: m for m in ordered}
         return ordered
@@ -115,4 +115,6 @@ class ForgeCatalog:
         return list(self._manifests.values())
 
     def get_product(self, slug: str) -> ProductManifest | None:
-        return self._manifests.get(slug.lower())
+        aliases = {"apexaudit": "outreachaudit", "flowforge": "frame"}
+        key = slug.lower()
+        return self._manifests.get(aliases.get(key, key)) or self._manifests.get(key)

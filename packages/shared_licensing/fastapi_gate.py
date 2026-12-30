@@ -27,8 +27,10 @@ class ForgeGate:
         public_key_provider: Callable[[], str],
         revoked_ids_provider: Callable[[], set[str]] | None = None,
         tier_hourly_limits: dict[str, int] | None = None,
+        accepted_slugs: tuple[str, ...] | None = None,
     ) -> None:
         self.product_slug = product_slug.lower()
+        self.accepted_slugs = {s.lower() for s in (accepted_slugs or (product_slug,))} | {"*"}
         self.public_key_provider = public_key_provider
         self.revoked_ids_provider = revoked_ids_provider or (lambda: set())
         self.tier_hourly_limits = tier_hourly_limits or {"free": 30, "pro": 600, "elite": 5000}
@@ -46,7 +48,7 @@ class ForgeGate:
         if lid and lid in self.revoked_ids_provider():
             return {"valid": False, "tier": "free", "reason": "revoked", "payload": chk.payload}
         prod = str(chk.payload.get("product") or "").lower()
-        if prod not in (self.product_slug, "*"):
+        if prod not in self.accepted_slugs:
             return {"valid": False, "tier": "free", "reason": "wrong_product", "payload": chk.payload}
         tier = str(chk.payload.get("tier") or "free").lower()
         return {"valid": True, "tier": tier, "reason": "ok", "payload": chk.payload, "is_all_access": prod == "*"}

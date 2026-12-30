@@ -30,7 +30,8 @@ def test_catalog_loads_usd_manifests_with_zero_personal_specs():
     products = cat.list_products()
     slugs = [p.slug for p in products]
     assert slugs[0] == "alphadesk"
-    assert {"alphadesk", "apexaudit", "macropulse", "chartforge"} <= set(slugs)
+    assert {"alphadesk", "outreachaudit", "macropulse", "chartforge"} <= set(slugs)
+    assert cat.get_product("apexaudit") is not None and cat.get_product("apexaudit").slug == "outreachaudit"
     ad = cat.get_product("alphadesk")
     assert ad is not None
     pro = ad.get_tier("pro")

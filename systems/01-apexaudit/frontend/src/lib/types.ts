@@ -18,6 +18,35 @@ export interface AuditFlaw {
   est_monthly_leak_usd: number;
 }
 
+export interface SpiderWebAudit {
+  url: string;
+  spiderweb_score: number;
+  grade: string;
+  projected_webrebuild_score: number;
+  vector_scores: Record<string, number>;
+  flaw_count: number;
+  ui_flaws: Array<{
+    axis: string;
+    severity: string;
+    title: string;
+    recommendation: string;
+  }>;
+}
+
+export interface ArchetypeOption {
+  id: string;
+  label: string;
+  default_theme: string;
+}
+
+export interface PresetOption {
+  id: string;
+  label: string;
+  short: string;
+  default_theme: string;
+  desc: string;
+}
+
 export interface AuditRecord {
   audit_id: string;
   share_token: string;
@@ -32,6 +61,11 @@ export interface AuditRecord {
   grade: string;
   vector_scores: Record<string, number>;
   detected_stack: string[];
+  detected_archetype?: string;
+  recommended_preset?: string;
+  selected_archetype?: string;
+  selected_preset?: string;
+  spiderweb_ui?: SpiderWebAudit;
   flaw_count: number;
   critical_count: number;
   flaws: AuditFlaw[];
@@ -60,6 +94,15 @@ export interface AuditRecord {
 export interface FixForgeBundle {
   audit_id: string;
   share_token: string;
+  engine?: string;
+  active_archetype?: string;
+  active_archetype_label?: string;
+  active_preset?: string;
+  active_preset_label?: string;
+  active_theme?: string;
+  spiderweb_after_score?: number;
+  available_archetypes?: ArchetypeOption[];
+  available_presets?: PresetOption[];
   module_a_fixed_site_html: string;
   module_b_chatbot_embed: string;
   module_c_analytics_embed: string;
@@ -83,6 +126,8 @@ export interface DealRecord {
   est_value_usd: number;
   retainer_usd: number;
   stage: string;
+  selected_preset?: string;
+  selected_archetype?: string;
   outreach_approved: boolean;
   chatbot_leads_captured: number;
   updated_at: string;

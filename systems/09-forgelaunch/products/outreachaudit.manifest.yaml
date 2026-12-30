@@ -1,0 +1,90 @@
+slug: outreachaudit
+name: OutreachAudit
+tagline: Autonomous Website Flaw Scanner, 40-Preset WebRebuild Studio, 24/7 Client AI Concierge & Agency Deal CRM
+category: Agency & Conversion Automation
+status: LIVE
+theme_preset: agency_editorial
+hero_headline: Turn website audits into $2,500+ client retainers in under 60 seconds.
+hero_subheadline: Scan any business website across 7 technical vectors plus the SpiderWeb UI layer, quantify lost leads in USD, and generate 4 distinct interactive WebRebuild concepts with a 24/7 AI concierge.
+cta_primary_label: Launch OutreachAudit Studio
+live_url: https://apexaudit-web-547694679981.europe-west2.run.app
+repo_path: systems/01-apexaudit
+deployment_mode: Cloud-hosted or self-hosted via Docker
+incumbent_monthly_usd: 297
+metrics_strip:
+  - value: "40 Presets"
+    label: 10 Industries × 4 Architectures
+  - value: "<30s"
+    label: Interactive WebRebuild Proofs
+  - value: "1 Client"
+    label: Pays for 3+ Years of Pro
+  - value: "100%"
+    label: White-Label USD Reports
+highlights:
+  - ProspectRadar zero-cost business lead discovery by city & niche via OpenStreetMap Overpass + bulk CSV import
+  - DeepAudit 7-vector technical scanner + SpiderWeb UI & Anti-AI visual scoring layer + Competitor X-Ray
+  - 40-preset WebRebuild Studio (10 industries × 4 distinct layouts) with interactive USD calculators & dark/light toggles
+  - Shareable client proof links (/r/<token>) where prospects switch between 4 concepts and approve in one click
+  - Approval-gated OutreachForge (email, WhatsApp & LinkedIn drafts + SPF/DMARC check) wired to Kanban DealCRM & USD proposals
+workflow_steps:
+  - step: "01"
+    title: Discover & audit prospects in seconds
+    detail: Search any niche and city or paste a URL to score speed, mobile layout, SEO, security headers, and SpiderWeb UI gaps.
+  - step: "02"
+    title: Generate 4 non-clone WebRebuild previews
+    detail: Each business automatically gets a deterministic layout preset, bespoke geometric SVG emblem, working estimator, and AI concierge.
+  - step: "03"
+    title: Send proof & close retainers
+    detail: Share the interactive scorecard link via approval-gated outreach, let clients pick their favorite design, and send a USD proposal.
+competitor_comparison:
+  - capability: Multi-Vector + Visual Conversion Audits
+    incumbent: "$99/mo (MyWebAudit / SEOptimer)"
+    ours: Included
+  - capability: 4 Distinct Interactive Rebuilt Site Concepts
+    incumbent: "Manual ($1,500+ designer time)"
+    ours: Automated in <30s
+  - capability: Embeddable Client 24/7 AI Lead Concierge
+    incumbent: "$99/mo (Intercom / Drift)"
+    ours: Included
+  - capability: Prospect Discovery, Outreach & Agency CRM
+    incumbent: "$99/mo (Apollo + Pipedrive)"
+    ours: Included
+tiers:
+  - id: free
+    name: Freelancer Starter
+    price_usd: 0
+    billing_period: forever
+    badge: FREE FOREVER
+    features:
+      - Up to 15 live technical + SpiderWeb audits per month
+      - Interactive USD revenue-leak calculator & shareable /r/ links
+      - Multi-preset WebRebuild preview studio (watermarked proof bar)
+      - Human-approved outreach draft templates & suppression list
+  - id: pro
+    name: Agency Pro
+    price_usd: 49
+    billing_period: monthly
+    badge: MOST POPULAR
+    highlighted: true
+    features:
+      - Unlimited 7-vector + SpiderWeb audits & Competitor X-Ray benchmarks
+      - Full 40-preset WebRebuild HTML5 exports with clean client branding
+      - Embeddable 24/7 client AI receptionist JS widget & PulseMetrics tracker
+      - White-label agency identity, custom sender & USD proposal builder
+  - id: elite
+    name: White-Label Scale
+    price_usd: 149
+    billing_period: monthly
+    badge: AGENCY TEAM
+    features:
+      - Everything in Agency Pro with 10,000 hourly API quota
+      - Multi-seat agency workflows & bulk CSV audit pipelines
+      - Priority Ed25519 white-label pack exports & client retainer portal
+      - Dedicated Docker self-hosting kit for private client infrastructure
+faqs:
+  - q: Do two businesses in the same industry get the exact same website?
+    a: Never. WebRebuild ships 4 distinct architectural layout presets per industry (Signature Editorial, Obsidian Precision, Atelier Swiss Grid, and Kinetic Conversion), auto-seeds a deterministic layout and bespoke geometric SVG emblem per domain, and lets both you and the client toggle designs live.
+  - q: How fast can a single client cover the cost of Agency Pro?
+    a: At $49/mo USD, closing a single $1,500–$2,500 website rebuild + AI concierge retainer pays for more than 2.5 years of OutreachAudit Pro.
+  - q: Does existing apexaudit license compatibility still work?
+    a: Yes. Existing apexaudit FORGE1 keys and wildcard Foundry All-Access Pass keys continue unlocking OutreachAudit Pro automatically.
