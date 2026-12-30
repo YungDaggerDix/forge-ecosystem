@@ -15,6 +15,7 @@ import {
   Wand2,
 } from "lucide-react";
 import EquityChart from "@/components/EquityChart";
+import QuantV6AnalyticsPanel from "@/components/QuantV6AnalyticsPanel";
 import TermTip from "@/components/TermTip";
 import { apiFetch, fmtPct, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
 import type {
@@ -1396,6 +1397,14 @@ export default function BacktestLabView({
               </div>
             </section>
           </div>
+
+          <QuantV6AnalyticsPanel
+            report={report}
+            onApplyOptimizedSpec={(spec) => {
+              setActiveSpec(spec);
+              setTpDraft(spec.risk_model.take_profit_rr.join(", "));
+            }}
+          />
 
           <section className="panel">
             <div className="panel-header">

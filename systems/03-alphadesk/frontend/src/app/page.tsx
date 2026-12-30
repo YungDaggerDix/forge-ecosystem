@@ -14,6 +14,7 @@ import ScreenerView from "@/components/ScreenerView";
 import SystemBuilderView from "@/components/SystemBuilderView";
 import VeloFlowAndLiqMapView from "@/components/VeloFlowAndLiqMapView";
 import WatchlistView from "@/components/WatchlistView";
+import WorkspaceModals from "@/components/WorkspaceModals";
 import { apiFetch } from "@/lib/api";
 import {
   saveUserProfileCloud,
@@ -59,6 +60,8 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
   const [selectedSymbol, setSelectedSymbol] = useState("BTCUSDT");
   const [focusedScreenerRow, setFocusedScreenerRow] = useState<ScreenerRow | null>(null);
   const [theme, setTheme] = useState<AlienTheme>("obsidian-silver");
+  const [colorBlind, setColorBlind] = useState<boolean>(false);
+  const [activeModal, setActiveModal] = useState<"glossary" | "tour" | "roadmap" | null>(null);
   const [dockPinned, setDockPinned] = useState<boolean>(true);
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [incomingAIPrompt, setIncomingAIPrompt] = useState<string | null>(null);
@@ -70,9 +73,11 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
   useEffect(() => {
     try {
       const savedTheme = localStorage.getItem("alphadesk_theme") as AlienTheme | null;
-      if (savedTheme === "obsidian-silver" || savedTheme === "obsidian-gold") setTheme(savedTheme);
+      if (savedTheme === "obsidian-silver" || savedTheme === "obsidian-gold" || savedTheme === "obsidian-emerald" || savedTheme === "obsidian-ruby") setTheme(savedTheme);
       const savedPin = localStorage.getItem("alphadesk_dock_pinned");
       if (savedPin === "true" || savedPin === "false") setDockPinned(savedPin === "true");
+      const savedCb = localStorage.getItem("alphadesk_colorblind");
+      if (savedCb === "true") setColorBlind(true);
     } catch {
       // ignore storage errors
     }
@@ -80,8 +85,10 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-colorblind", String(colorBlind));
     try {
       localStorage.setItem("alphadesk_theme", theme);
+      localStorage.setItem("alphadesk_colorblind", String(colorBlind));
     } catch {
       // ignore
     }
@@ -90,10 +97,10 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
         tradingStyle: "INTRADAY",
         accountEquityUsd: 10000,
         riskPerTradePct: 1.0,
-        theme,
+        theme: theme === "obsidian-gold" ? "obsidian-gold" : "obsidian-silver",
       }).catch(() => {});
     }
-  }, [theme, authUser]);
+  }, [theme, colorBlind, authUser]);
 
   useEffect(() => {
     try {
@@ -135,7 +142,7 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
         tradingStyle: "INTRADAY",
         accountEquityUsd: 10000,
         riskPerTradePct: 1.0,
-        theme,
+        theme: theme === "obsidian-gold" ? "obsidian-gold" : "obsidian-silver",
       }).catch(() => {});
     } else if (res.fallbackUrl) {
       setAuthFallbackUrl(res.fallbackUrl);
@@ -249,6 +256,9 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
         authFallbackUrl={authFallbackUrl}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
+        onOpenModal={setActiveModal}
+        colorBlind={colorBlind}
+        onToggleColorBlind={() => setColorBlind((v) => !v)}
       />
 
       <main className={`alien-workspace ${dockPinned ? "dock-pinned" : ""}`}>
@@ -319,6 +329,7 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
       </main>
 
       <EyeHawkHUD screenContext={eyehawkContext} onLoadRecommendedStrategy={handleSendToBacktest} />
+      <WorkspaceModals activeModal={activeModal} onClose={() => setActiveModal(null)} />
     </div>
   );
 }

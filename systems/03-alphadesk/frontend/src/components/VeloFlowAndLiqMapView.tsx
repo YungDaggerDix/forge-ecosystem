@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, Eye, Flame, Layers, RefreshCw } from "lucide-react";
+import CloneCatHubView from "@/components/CloneCatHubView";
 import TermTip from "@/components/TermTip";
 import { apiFetch, fmtPrice, fmtUsd } from "@/lib/api";
 import type { Timeframe } from "@/lib/types";
@@ -90,7 +91,7 @@ export default function VeloFlowAndLiqMapView({
   defaultSymbol?: string;
   onAskEyeHawk?: (prompt: string) => void;
 }) {
-  const [subMode, setSubMode] = useState<"veloflow" | "liqmap">("veloflow");
+  const [subMode, setSubMode] = useState<"veloflow" | "liqmap" | "clonecat">("veloflow");
   const [symbol, setSymbol] = useState(defaultSymbol);
   const [timeframe, setTimeframe] = useState<Timeframe>("1h");
   const [velo, setVelo] = useState<VeloResponse | null>(null);
@@ -342,6 +343,13 @@ export default function VeloFlowAndLiqMapView({
             >
               <Flame size={11} /> 2D Liquidity Heatmap
             </button>
+            <button
+              id="btn-mode-clonecat"
+              className={`seg-btn ${subMode === "clonecat" ? "active" : ""}`}
+              onClick={() => setSubMode("clonecat")}
+            >
+              <Activity size={11} /> CloneCat Hub (7 Tools)
+            </button>
           </div>
           <input
             aria-label="VeloFlow symbol"
@@ -364,6 +372,7 @@ export default function VeloFlowAndLiqMapView({
       </div>
 
       {error && <div className="alert-banner">{error}</div>}
+      {subMode === "clonecat" && <CloneCatHubView defaultSymbol={symbol} />}
 
       {subMode === "veloflow" && velo && (
         <>

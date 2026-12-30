@@ -66,6 +66,9 @@ interface AlienTopDockProps {
   authFallbackUrl?: string | null;
   onSignIn?: () => void;
   onSignOut?: () => void;
+  onOpenModal?: (modal: "glossary" | "tour" | "roadmap") => void;
+  colorBlind?: boolean;
+  onToggleColorBlind?: () => void;
 }
 
 export default function AlienTopDock({
@@ -83,6 +86,9 @@ export default function AlienTopDock({
   authFallbackUrl,
   onSignIn,
   onSignOut,
+  onOpenModal,
+  colorBlind,
+  onToggleColorBlind,
 }: AlienTopDockProps) {
   const [hovered, setHovered] = useState(false);
   const [showAddMenu, setShowAddMenu] = useState(false);
@@ -161,11 +167,20 @@ export default function AlienTopDock({
               <div className="alien-emblem">AQ</div>
               <div>
                 <div className="brand-name">AlphaDesk Quant</div>
-                <div className="brand-ver mono">Forge Sys-03 v5 · EyeHawk HUD</div>
+                <div className="brand-ver mono">Forge Sys-03 v6 · EyeHawk HUD</div>
               </div>
             </div>
 
             <div className="telemetry-strip mono">
+              <button
+                id="btn-open-roadmap-400"
+                className="telemetry-chip"
+                style={{ cursor: "pointer", borderColor: "rgba(34,211,238,0.4)", color: "var(--cyan)" }}
+                onClick={() => onOpenModal?.("roadmap")}
+                title="View live 400-Item Next-Gen Roadmap Implementation Ledger"
+              >
+                v6: <strong>400 Plan</strong>
+              </button>
               {nextEv && (
                 <span
                   className={`telemetry-chip ${nextEv.impact === "HIGH" ? "red-alert" : ""}`}
@@ -400,26 +415,47 @@ export default function AlienTopDock({
                   <span className="mono text-muted" style={{ fontSize: "10.5px" }}>{d.shortcut}</span>
                 </button>
               ))}
-              <div style={{ borderTop: "1px solid var(--border-subtle)", margin: "4px 0", paddingTop: "6px", display: "flex", gap: "6px" }}>
+              <div style={{ borderTop: "1px solid var(--border-subtle)", margin: "4px 0", paddingTop: "6px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                {(["obsidian-silver", "obsidian-gold", "obsidian-emerald", "obsidian-ruby"] as AlienTheme[]).map((t) => (
+                  <button
+                    key={t}
+                    className={`btn btn-sm mono ${theme === t ? "btn-primary" : ""}`}
+                    onClick={() => {
+                      onToggleTheme(t);
+                      setPaletteOpen(false);
+                    }}
+                  >
+                    {t.replace("obsidian-", "").toUpperCase()}
+                  </button>
+                ))}
                 <button
-                  className="btn btn-sm"
-                  style={{ flex: 1 }}
+                  className={`btn btn-sm mono ${colorBlind ? "btn-cyan" : ""}`}
                   onClick={() => {
-                    onToggleTheme(theme === "obsidian-silver" ? "obsidian-gold" : "obsidian-silver");
+                    onToggleColorBlind?.();
                     setPaletteOpen(false);
                   }}
                 >
-                  Switch Metallic Theme ({theme === "obsidian-silver" ? "→ Black & Gold" : "→ Black & Silver"})
+                  Color-Blind Safe: {colorBlind ? "ON" : "OFF"}
                 </button>
                 <button
                   className="btn btn-sm"
-                  style={{ flex: 1 }}
                   onClick={() => {
                     onTogglePinned();
                     setPaletteOpen(false);
                   }}
                 >
-                  Dock Mode ({pinned ? "→ Auto-Hide on Hover" : "→ Pin Open"})
+                  Dock ({pinned ? "Auto-Hide" : "Pin"})
+                </button>
+              </div>
+              <div style={{ borderTop: "1px solid var(--border-subtle)", marginTop: "4px", paddingTop: "6px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                <button className="btn btn-sm btn-cyan" onClick={() => { onOpenModal?.("roadmap"); setPaletteOpen(false); }}>
+                  400-Item Roadmap Ledger
+                </button>
+                <button className="btn btn-sm" onClick={() => { onOpenModal?.("glossary"); setPaletteOpen(false); }}>
+                  Quant Glossary
+                </button>
+                <button className="btn btn-sm" onClick={() => { onOpenModal?.("tour"); setPaletteOpen(false); }}>
+                  5-Step Quick Tour
                 </button>
               </div>
             </div>

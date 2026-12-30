@@ -51,13 +51,13 @@ from packages.shared_schemas.alphadesk import (
 
 
 app = FastAPI(
-    title="AlphaDesk Quant v5 API",
+    title="AlphaDesk Quant v6 API",
     description=(
         "Free & Open-Source Institutional Crypto Quant Terminal: Empirical +EV Strategy Architect, Exact-1R "
-        "Fee-Inclusive Causal Backtester, VeloFlow Multi-Exchange Orderflow, 2D LiqMap Thermal Heatmap, "
-        "ExchangeSync Auto-Journal, MacroPulse, ChartForge Replay & EyeHawk Screen-Aware AI Co-Pilot."
+        "Fee-Inclusive Causal Backtester, DSR/PBO Diagnostics, Pine Script v6 Export/Import, VeloFlow Multi-Exchange Orderflow, "
+        "2D LiqMap Thermal Heatmap, ExchangeSync & SARS Tax Journal Pro, CloneCat Subsystems Hub & EyeHawk Screen-Aware AI."
     ),
-    version="0.5.0",
+    version="0.6.0",
 )
 
 app.add_middleware(
@@ -67,6 +67,32 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Structured Trace-ID & Sliding-Window Per-IP Protection Middleware (#285, #287)
+import uuid as _uuid  # noqa: E402
+from collections import defaultdict as _dd, deque as _dq  # noqa: E402
+import time as _time  # noqa: E402
+from fastapi import Request as _Request  # noqa: E402
+from fastapi.responses import JSONResponse as _JSONResponse  # noqa: E402
+
+_RATE_BUCKETS: dict[str, _dq[float]] = _dd(_dq)
+
+
+@app.middleware("http")
+async def trace_and_rate_limit_middleware(request: _Request, call_next: Any):
+    trace_id = request.headers.get("X-Trace-Id") or _uuid.uuid4().hex[:12]
+    client_ip = request.client.host if request.client else "local"
+    now = _time.monotonic()
+    dq = _RATE_BUCKETS[client_ip]
+    while dq and now - dq[0] > 60.0:
+        dq.popleft()
+    if len(dq) > 600:
+        return _JSONResponse(status_code=429, content={"detail": "Rate limit exceeded (600 req/min)", "trace_id": trace_id})
+    dq.append(now)
+    response = await call_next(request)
+    response.headers["X-Trace-Id"] = trace_id
+    return response
+
 
 # Shared singletons
 store = AlphaDeskStore()
@@ -80,9 +106,11 @@ scanner = LiveSetupScanner(store, lakehouse, ml_brain)
 consultant = CryptoQuantConsultant(store, lakehouse, journal_service, ml_brain, mesh_router, news_aggregator=news_aggregator)
 
 from app.subsystems_router import build_subsystems_router  # noqa: E402
+from app.v6_router import build_v6_router  # noqa: E402
 from packages.forgelaunch.router import build_forgelaunch_router  # noqa: E402
 
 app.include_router(build_subsystems_router(store, lakehouse, news_aggregator))
+app.include_router(build_v6_router(store=store, lakehouse=lakehouse, news_aggregator=news_aggregator))
 app.include_router(build_forgelaunch_router(settings.data_dir, mesh_router=mesh_router))
 
 
@@ -253,9 +281,16 @@ async def get_market_candles(
     from app.strategy.indicators import (
         compute_adx,
         compute_bollinger_bands,
+        compute_ichimoku,
+        compute_keltner_channels,
         compute_macd,
+        compute_mfi,
+        compute_obv,
+        compute_stoch_rsi,
         compute_supertrend,
+        compute_volume_profile_vpvr,
         compute_vwap_daily,
+        detect_order_blocks_and_premium_discount,
     )
 
     ltf_df, src = await lakehouse.ensure_ohlcv(symbol.upper(), timeframe, days=days, refresh_tail=True)
@@ -276,11 +311,16 @@ async def get_market_candles(
     ema50 = compute_ema(closes, 50)
     ema200 = compute_ema(closes, 200)
     bb_u, bb_m, bb_l, _ = compute_bollinger_bands(closes, 20, 2.0)
+    kc_u, _, kc_l = compute_keltner_channels(highs, lows, closes, 20, 2.0)
+    ichi_t, ichi_k, ichi_a, ichi_b = compute_ichimoku(highs, lows)
     st_line, st_dir = compute_supertrend(highs, lows, closes, 10, 3.0)
     vwap = compute_vwap_daily(ts_arr, highs, lows, closes, vols)
     rsi14 = compute_rsi(closes, 14)
+    stoch_rsi = compute_stoch_rsi(closes, 14, 14)
     macd_line, macd_sig, macd_hist = compute_macd(closes, 12, 26, 9)
     adx14 = compute_adx(highs, lows, closes, 14)
+    obv = compute_obv(closes, vols)
+    mfi14 = compute_mfi(highs, lows, closes, vols, 14)
 
     rng_arr = np.where((highs - lows) > 1e-12, highs - lows, 1.0)
     clv = np.where((highs - lows) > 1e-12, ((closes - lows) - (highs - closes)) / rng_arr, np.sign(closes - opens))
@@ -292,6 +332,8 @@ async def get_market_candles(
 
     start_i = max(0, ltf_df.height - limit)
     sliced = ltf_df.slice(start_i)
+    vpvr = compute_volume_profile_vpvr(highs[start_i:], lows[start_i:], closes[start_i:], vols[start_i:], bins=24)
+    smc_zones = detect_order_blocks_and_premium_discount(opens[start_i:], highs[start_i:], lows[start_i:], closes[start_i:])
 
     def _safe_round(val: float, digits: int = 4) -> float | None:
         return round(float(val), digits) if np.isfinite(val) else None
@@ -314,14 +356,23 @@ async def get_market_candles(
                 "bb_upper": _safe_round(bb_u[gi]),
                 "bb_mid": _safe_round(bb_m[gi]),
                 "bb_lower": _safe_round(bb_l[gi]),
+                "kc_upper": _safe_round(kc_u[gi]),
+                "kc_lower": _safe_round(kc_l[gi]),
+                "ichi_tenkan": _safe_round(ichi_t[gi]),
+                "ichi_kijun": _safe_round(ichi_k[gi]),
+                "ichi_span_a": _safe_round(ichi_a[gi]),
+                "ichi_span_b": _safe_round(ichi_b[gi]),
                 "supertrend": _safe_round(st_line[gi]),
                 "supertrend_dir": int(st_dir[gi]),
                 "vwap": _safe_round(vwap[gi]),
                 "rsi14": _safe_round(rsi14[gi], 2),
+                "stoch_rsi": _safe_round(stoch_rsi[gi], 2),
                 "macd": _safe_round(macd_line[gi], 4),
                 "macd_signal": _safe_round(macd_sig[gi], 4),
                 "macd_hist": _safe_round(macd_hist[gi], 4),
                 "adx14": _safe_round(adx14[gi], 2),
+                "obv": _safe_round(obv[gi], 2),
+                "mfi14": _safe_round(mfi14[gi], 2),
                 "cvd": _safe_round(cvd[gi], 2),
             }
         )
@@ -342,6 +393,8 @@ async def get_market_candles(
         "bias_label": split["bias_label"],
         "key_levels": key_levels,
         "liq_overlay_bands": liq_hm.get("overlay_bands", []),
+        "vpvr": vpvr,
+        "smc_zones": smc_zones,
         "candles": candles,
     }
 
@@ -483,6 +536,8 @@ async def get_positive_ev_templates(
 
 @app.post("/api/strategies/compile")
 async def compile_strategy(req: CompilePromptRequest) -> dict[str, Any]:
+    from app.quant_v6.prompt_library import score_nl_compilation
+
     res = await compile_natural_language_strategy(
         req.prompt, router=mesh_router, default_symbol=req.default_symbol, lakehouse=lakehouse
     )
@@ -493,6 +548,7 @@ async def compile_strategy(req: CompilePromptRequest) -> dict[str, Any]:
         "compiler_used": res["compiler_used"],
         "audit_notes": res["audit_notes"],
         "verified_preview": res.get("verified_preview"),
+        "compilation_confidence": score_nl_compilation(req.prompt, spec),
     }
 
 

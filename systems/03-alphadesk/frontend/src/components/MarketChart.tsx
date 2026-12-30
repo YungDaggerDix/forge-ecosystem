@@ -7,6 +7,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   createChart,
   createSeriesMarkers,
   type IChartApi,
@@ -20,7 +21,7 @@ import {
 import { Maximize2 } from "lucide-react";
 import type { CandlePoint, KeyLevel, LiqOverlayBand, SimulatedTrade } from "@/lib/types";
 
-type OscMode = "NONE" | "RSI" | "MACD" | "ADX" | "CVD";
+type OscMode = "NONE" | "RSI" | "STOCHRSI" | "MACD" | "ADX" | "MFI" | "OBV" | "CVD";
 
 interface MarketChartProps {
   symbol?: string;
@@ -78,6 +79,8 @@ export default function MarketChart({
   const [vwapOn, setVwapOn] = useState(true);
   const [levelsOn, setLevelsOn] = useState(showLevels);
   const [liqBandsOn, setLiqBandsOn] = useState(true);
+  const [heikinAshiOn, setHeikinAshiOn] = useState(false);
+  const [logScaleOn, setLogScaleOn] = useState(false);
   const [oscMode, setOscMode] = useState<OscMode>("RSI");
 
   useEffect(() => {
@@ -237,14 +240,26 @@ export default function MarketChart({
     const fitKey = `${symbol}:${timeframe}`;
     const savedRange = chart.timeScale().getVisibleLogicalRange();
 
+    chart.priceScale("right").applyOptions({
+      mode: logScaleOn ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+    });
+
+    // Optional causal Heikin-Ashi candle transform (#097)
+    let prevHaO = clean[0].open;
+    let prevHaC = (clean[0].open + clean[0].high + clean[0].low + clean[0].close) / 4;
     candleSeries.setData(
-      clean.map((c) => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
+      clean.map((c, idx) => {
+        if (!heikinAshiOn) {
+          return { time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close };
+        }
+        const haC = (c.open + c.high + c.low + c.close) / 4;
+        const haO = idx === 0 ? c.open : (prevHaO + prevHaC) / 2;
+        const haH = Math.max(c.high, haO, haC);
+        const haL = Math.min(c.low, haO, haC);
+        prevHaO = haO;
+        prevHaC = haC;
+        return { time: c.time as UTCTimestamp, open: haO, high: haH, low: haL, close: haC };
+      })
     );
 
     volSeries.setData(
@@ -379,6 +394,27 @@ export default function MarketChart({
         oscLine1Ref.current.setData(
           clean.filter((c) => c.adx14 != null).map((c) => ({ time: c.time as UTCTimestamp, value: c.adx14! }))
         );
+      } else if (oscMode === "STOCHRSI") {
+        oscHistRef.current.setData([]);
+        oscLine2Ref.current.setData(clean.map((c) => ({ time: c.time as UTCTimestamp, value: 50 })));
+        oscLine1Ref.current.applyOptions({ color: "#22d3ee", title: "StochRSI" });
+        oscLine1Ref.current.setData(
+          clean.filter((c) => c.stoch_rsi != null).map((c) => ({ time: c.time as UTCTimestamp, value: c.stoch_rsi! }))
+        );
+      } else if (oscMode === "MFI") {
+        oscHistRef.current.setData([]);
+        oscLine2Ref.current.setData(clean.map((c) => ({ time: c.time as UTCTimestamp, value: 50 })));
+        oscLine1Ref.current.applyOptions({ color: "#10b981", title: "MFI 14" });
+        oscLine1Ref.current.setData(
+          clean.filter((c) => c.mfi14 != null).map((c) => ({ time: c.time as UTCTimestamp, value: c.mfi14! }))
+        );
+      } else if (oscMode === "OBV") {
+        oscHistRef.current.setData([]);
+        oscLine2Ref.current.setData([]);
+        oscLine1Ref.current.applyOptions({ color: "#3b82f6", title: "OBV" });
+        oscLine1Ref.current.setData(
+          clean.filter((c) => c.obv != null).map((c) => ({ time: c.time as UTCTimestamp, value: c.obv! }))
+        );
       } else if (oscMode === "CVD") {
         oscHistRef.current.setData([]);
         oscLine2Ref.current.setData([]);
@@ -412,6 +448,8 @@ export default function MarketChart({
     vwapOn,
     levelsOn,
     liqBandsOn,
+    heikinAshiOn,
+    logScaleOn,
     oscMode,
   ]);
 
@@ -457,13 +495,19 @@ export default function MarketChart({
           >
             Liq Magnets ({liqOverlayBands.length})
           </button>
+          <button className={`btn btn-sm mono ${heikinAshiOn ? "btn-cyan" : ""}`} onClick={() => setHeikinAshiOn((v) => !v)}>
+            Heikin-Ashi
+          </button>
+          <button className={`btn btn-sm mono ${logScaleOn ? "btn-amber" : ""}`} onClick={() => setLogScaleOn((v) => !v)}>
+            Log
+          </button>
         </div>
 
         <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
           <div className="seg-group" role="group" aria-label="Oscillator Sub-Pane">
-            {(["NONE", "RSI", "MACD", "ADX", "CVD"] as OscMode[]).map((m) => (
+            {(["NONE", "RSI", "STOCHRSI", "MACD", "ADX", "MFI", "OBV", "CVD"] as OscMode[]).map((m) => (
               <button key={m} className={`seg-btn mono ${oscMode === m ? "active" : ""}`} onClick={() => setOscMode(m)}>
-                {m === "NONE" ? "Osc: Off" : m}
+                {m === "NONE" ? "Off" : m}
               </button>
             ))}
           </div>

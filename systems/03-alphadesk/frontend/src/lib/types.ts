@@ -22,7 +22,7 @@ export type SkipReason =
   | "manual_override"
   | "other";
 
-export type AlienTheme = "obsidian-silver" | "obsidian-gold";
+export type AlienTheme = "obsidian-silver" | "obsidian-gold" | "obsidian-emerald" | "obsidian-ruby";
 export type DeskKind =
   | "watchlist"
   | "veloflow"
@@ -64,14 +64,23 @@ export interface CandlePoint {
   bb_upper?: number | null;
   bb_mid?: number | null;
   bb_lower?: number | null;
+  kc_upper?: number | null;
+  kc_lower?: number | null;
+  ichi_tenkan?: number | null;
+  ichi_kijun?: number | null;
+  ichi_span_a?: number | null;
+  ichi_span_b?: number | null;
   supertrend?: number | null;
   supertrend_dir?: number;
   vwap?: number | null;
   rsi14?: number | null;
+  stoch_rsi?: number | null;
   macd?: number | null;
   macd_signal?: number | null;
   macd_hist?: number | null;
   adx14?: number | null;
+  obv?: number | null;
+  mfi14?: number | null;
   cvd?: number | null;
 }
 

@@ -5,6 +5,7 @@ import { BarChart3, Link2, RefreshCw } from "lucide-react";
 import EdgeStatsPanel from "@/components/EdgeStatsPanel";
 import EquityChart from "@/components/EquityChart";
 import ExchangeSyncPanel from "@/components/ExchangeSyncPanel";
+import JournalProPanel from "@/components/JournalProPanel";
 import { apiFetch, fmtPrice, fmtR, fmtShortTime } from "@/lib/api";
 import type { ExecutionLeakageReport, SkipReason, TradeSetupAlert, TradeStatus } from "@/lib/types";
 
@@ -117,6 +118,7 @@ export default function JournalView() {
       {subTab === "edgestats" && <EdgeStatsPanel />}
       {subTab === "journal" && (
       <>
+      <JournalProPanel />
       {leakage && (
         <>
           <div className="kpi-strip">

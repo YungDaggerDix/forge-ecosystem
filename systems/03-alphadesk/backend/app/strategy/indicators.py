@@ -580,3 +580,247 @@ def classify_regime_series(
         else:
             regimes.append("RANGING")
     return regimes
+
+
+# ---------------- Wave 2 TradingView-Class Causal Indicators (#085, #088-#097) ----------------
+
+
+def compute_ichimoku(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    tenkan_len: int = 9,
+    kijun_len: int = 26,
+    senkou_b_len: int = 52,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Strictly causal Ichimoku Tenkan, Kijun, Senkou Span A, Senkou Span B (#088)."""
+    n = len(highs)
+    tenkan = np.full(n, np.nan, dtype=np.float64)
+    kijun = np.full(n, np.nan, dtype=np.float64)
+    span_a = np.full(n, np.nan, dtype=np.float64)
+    span_b = np.full(n, np.nan, dtype=np.float64)
+    for i in range(n):
+        if i >= tenkan_len - 1:
+            tenkan[i] = 0.5 * (float(np.max(highs[i - tenkan_len + 1 : i + 1])) + float(np.min(lows[i - tenkan_len + 1 : i + 1])))
+        if i >= kijun_len - 1:
+            kijun[i] = 0.5 * (float(np.max(highs[i - kijun_len + 1 : i + 1])) + float(np.min(lows[i - kijun_len + 1 : i + 1])))
+            span_a[i] = 0.5 * (tenkan[i] + kijun[i])
+        if i >= senkou_b_len - 1:
+            span_b[i] = 0.5 * (float(np.max(highs[i - senkou_b_len + 1 : i + 1])) + float(np.min(lows[i - senkou_b_len + 1 : i + 1])))
+    return tenkan, kijun, span_a, span_b
+
+
+def compute_keltner_channels(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    period: int = 20,
+    atr_mult: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Strictly causal Keltner Channels (EMA +/- mult*ATR) (#089)."""
+    mid = compute_ema(closes, period)
+    atr = compute_atr(highs, lows, closes, period)
+    return mid + atr_mult * atr, mid, mid - atr_mult * atr
+
+
+def compute_stoch_rsi(
+    closes: np.ndarray,
+    rsi_len: int = 14,
+    stoch_len: int = 14,
+) -> np.ndarray:
+    """Strictly causal Stochastic RSI (0..100) (#090)."""
+    rsi = compute_rsi(closes, rsi_len)
+    n = len(closes)
+    out = np.full(n, 50.0, dtype=np.float64)
+    for i in range(stoch_len - 1, n):
+        win = rsi[i - stoch_len + 1 : i + 1]
+        lo = float(np.min(win))
+        hi = float(np.max(win))
+        out[i] = 50.0 if (hi - lo) < 1e-9 else ((rsi[i] - lo) / (hi - lo)) * 100.0
+    return out
+
+
+def compute_obv(closes: np.ndarray, volumes: np.ndarray) -> np.ndarray:
+    """Strictly causal On-Balance Volume (OBV) (#091)."""
+    n = len(closes)
+    out = np.zeros(n, dtype=np.float64)
+    for i in range(1, n):
+        if closes[i] > closes[i - 1]:
+            out[i] = out[i - 1] + float(volumes[i])
+        elif closes[i] < closes[i - 1]:
+            out[i] = out[i - 1] - float(volumes[i])
+        else:
+            out[i] = out[i - 1]
+    return out
+
+
+def compute_mfi(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    volumes: np.ndarray,
+    period: int = 14,
+) -> np.ndarray:
+    """Strictly causal Money Flow Index (MFI 0..100) (#091)."""
+    n = len(closes)
+    out = np.full(n, 50.0, dtype=np.float64)
+    if n < 2:
+        return out
+    tp = (highs + lows + closes) / 3.0
+    rmf = tp * np.maximum(volumes, 0.0)
+    pos = np.zeros(n, dtype=np.float64)
+    neg = np.zeros(n, dtype=np.float64)
+    for i in range(1, n):
+        if tp[i] > tp[i - 1]:
+            pos[i] = rmf[i]
+        elif tp[i] < tp[i - 1]:
+            neg[i] = rmf[i]
+    for i in range(period, n):
+        p_sum = float(np.sum(pos[i - period + 1 : i + 1]))
+        n_sum = float(np.sum(neg[i - period + 1 : i + 1]))
+        if n_sum < 1e-12:
+            out[i] = 100.0 if p_sum > 0 else 50.0
+        else:
+            mr = p_sum / n_sum
+            out[i] = 100.0 - (100.0 / (1.0 + mr))
+    return out
+
+
+def compute_williams_fractals(highs: np.ndarray, lows: np.ndarray, w: int = 2) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly causal Williams Fractals — confirmed only at bar `t = pivot + w` (#092)."""
+    n = len(highs)
+    up = np.zeros(n, dtype=bool)
+    dn = np.zeros(n, dtype=bool)
+    for t in range(2 * w, n):
+        p = t - w
+        if highs[p] >= np.max(highs[p - w : t + 1]):
+            up[t] = True
+        if lows[p] <= np.min(lows[p - w : t + 1]):
+            dn[t] = True
+    return up, dn
+
+
+def compute_heikin_ashi(
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Strictly causal Heikin-Ashi OHLC candles (#097)."""
+    n = len(closes)
+    ha_c = (opens + highs + lows + closes) / 4.0
+    ha_o = np.copy(opens)
+    for i in range(1, n):
+        ha_o[i] = 0.5 * (ha_o[i - 1] + ha_c[i - 1])
+    ha_h = np.maximum(highs, np.maximum(ha_o, ha_c))
+    ha_l = np.minimum(lows, np.minimum(ha_o, ha_c))
+    return ha_o, ha_h, ha_l, ha_c
+
+
+def compute_volume_profile_vpvr(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    volumes: np.ndarray,
+    bins: int = 24,
+) -> dict[str, object]:
+    """Visible-Range Volume Profile (VPVR) returning POC, VAH, VAL, and histogram buckets (#085)."""
+    if len(closes) < 5:
+        return {"poc": None, "vah": None, "val": None, "buckets": []}
+    p_min = float(np.min(lows))
+    p_max = float(np.max(highs))
+    if p_max - p_min < 1e-9:
+        return {"poc": round(p_min, 4), "vah": round(p_max, 4), "val": round(p_min, 4), "buckets": []}
+    edges = np.linspace(p_min, p_max, bins + 1)
+    vols_b = np.zeros(bins, dtype=np.float64)
+    for i in range(len(closes)):
+        tp = float((highs[i] + lows[i] + closes[i]) / 3.0)
+        idx = int(np.clip(np.searchsorted(edges, tp, side="right") - 1, 0, bins - 1))
+        vols_b[idx] += float(volumes[i]) * tp
+
+    poc_idx = int(np.argmax(vols_b))
+    total = float(np.sum(vols_b)) or 1.0
+    # Expand value area to 70% of total volume around POC
+    lo_i = hi_i = poc_idx
+    cum = float(vols_b[poc_idx])
+    while cum < 0.70 * total and (lo_i > 0 or hi_i < bins - 1):
+        left_v = float(vols_b[lo_i - 1]) if lo_i > 0 else -1.0
+        right_v = float(vols_b[hi_i + 1]) if hi_i < bins - 1 else -1.0
+        if right_v >= left_v and hi_i < bins - 1:
+            hi_i += 1
+            cum += right_v
+        elif lo_i > 0:
+            lo_i -= 1
+            cum += left_v
+        else:
+            break
+
+    max_v = float(np.max(vols_b)) or 1.0
+    buckets = [
+        {
+            "price": round(float(0.5 * (edges[i] + edges[i + 1])), 4),
+            "vol_usd": round(float(vols_b[i]), 2),
+            "norm": round(float(vols_b[i] / max_v), 3),
+        }
+        for i in range(bins)
+    ]
+    return {
+        "poc": round(float(0.5 * (edges[poc_idx] + edges[poc_idx + 1])), 4),
+        "vah": round(float(edges[hi_i + 1]), 4),
+        "val": round(float(edges[lo_i]), 4),
+        "buckets": buckets,
+    }
+
+
+def detect_order_blocks_and_premium_discount(
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    lookback: int = 80,
+) -> dict[str, object]:
+    """Detect causal Bull/Bear Order Blocks, Premium/Discount Equilibrium & Equal Highs/Lows (#093, #094, #095)."""
+    n = len(closes)
+    if n < 20:
+        return {"equilibrium": None, "range_high": None, "range_low": None, "zone": "NEUTRAL", "order_blocks": [], "equal_levels": []}
+
+    start = max(0, n - lookback)
+    r_hi = float(np.max(highs[start:]))
+    r_lo = float(np.min(lows[start:]))
+    eq = 0.5 * (r_hi + r_lo)
+    cur = float(closes[-1])
+    zone = "DISCOUNT" if cur < eq else "PREMIUM"
+
+    atr = compute_atr(highs, lows, closes, 14)
+    obs: list[dict[str, object]] = []
+    for i in range(max(2, start), n - 2):
+        # Bullish OB: down candle followed by impulsive up expansion > 1.6x ATR
+        if closes[i] < opens[i] and (closes[i + 1] - opens[i + 1]) > 1.4 * float(atr[i]):
+            obs.append({"side": "BULL_OB", "bar_index": i, "low": round(float(lows[i]), 4), "high": round(float(opens[i]), 4)})
+        # Bearish OB: up candle followed by impulsive down expansion > 1.6x ATR
+        if closes[i] > opens[i] and (opens[i + 1] - closes[i + 1]) > 1.4 * float(atr[i]):
+            obs.append({"side": "BEAR_OB", "bar_index": i, "low": round(float(opens[i]), 4), "high": round(float(highs[i]), 4)})
+
+    # Equal Highs / Equal Lows within 0.15% tolerance
+    eq_levels: list[dict[str, object]] = []
+    recent_h = highs[start:]
+    recent_l = lows[start:]
+    tol = 0.0015
+    for idx in range(2, len(recent_h) - 2):
+        if recent_h[idx] >= np.max(recent_h[idx - 2 : idx + 3]):
+            matches = [j for j in range(idx + 3, len(recent_h)) if abs(recent_h[j] - recent_h[idx]) / max(recent_h[idx], 1e-9) <= tol]
+            if matches:
+                eq_levels.append({"kind": "EQH", "price": round(float(recent_h[idx]), 4)})
+        if recent_l[idx] <= np.min(recent_l[idx - 2 : idx + 3]):
+            matches = [j for j in range(idx + 3, len(recent_l)) if abs(recent_l[j] - recent_l[idx]) / max(recent_l[idx], 1e-9) <= tol]
+            if matches:
+                eq_levels.append({"kind": "EQL", "price": round(float(recent_l[idx]), 4)})
+
+    return {
+        "equilibrium": round(eq, 4),
+        "range_high": round(r_hi, 4),
+        "range_low": round(r_lo, 4),
+        "zone": zone,
+        "order_blocks": obs[-6:],
+        "equal_levels": eq_levels[-6:],
+    }
+

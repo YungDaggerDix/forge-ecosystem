@@ -176,4 +176,63 @@ def build_forgelaunch_router(
     async def pulse_summary(product: str = Query(default="ALL")) -> dict[str, Any]:
         return pulse.summary(None if product == "ALL" else product)
 
+    # ---- Wave 4 ForgeLaunch Growth & ZAR Monetization (#322, #323, #324, #326, #327, #359) ----
+    @router.get("/api/forgelaunch/pricing/quote")
+    async def pricing_quote(
+        billing: str = Query(default="monthly"),
+        usd_to_zar: float = Query(default=18.65, gt=1.0, le=100.0),
+    ) -> dict[str, Any]:
+        is_annual = billing.lower() in ("annual", "yearly")
+        discount = 0.75 if is_annual else 1.0
+        tiers = [
+            {"tier": "FREE", "label": "Open-Core Local", "usd_monthly": 0.0, "zar_monthly": 0.0, "features": ["Full Backtester & Exact 1R", "Local 5060Ti MeshGPU", "30m Delayed SignalRelay"]},
+            {"tier": "PRO", "label": "AlphaDesk Pro", "usd_monthly": round(29.0 * discount, 2), "zar_monthly": round(29.0 * discount * usd_to_zar, 0), "features": ["0s Real-Time SignalRelay", "2D LiqMap & VeloFlow Alerts", "EyeHawk AI & ExchangeSync Pro"]},
+            {"tier": "QUANT", "label": "Institutional Quant Desk", "usd_monthly": round(79.0 * discount, 2), "zar_monthly": round(79.0 * discount * usd_to_zar, 0), "features": ["Multi-Account API", "Priority Cloud Workers", "White-Label Tear Sheets"]},
+        ]
+        return {"billing": "annual (25% off)" if is_annual else "monthly", "usd_to_zar": usd_to_zar, "tiers": tiers}
+
+    @router.post("/api/forgelaunch/trial/mint")
+    async def mint_7day_trial(payload: dict[str, Any]) -> dict[str, Any]:
+        email = str(payload.get("email") or "trial@alphadesk.local").strip().lower()
+        product = str(payload.get("product_slug") or "alphadesk").strip().lower()
+        ent = gatekeeper.mint_entitlement(
+            email=email,
+            product_slug=product,
+            tier_id="pro",
+            provider="trial_7d",
+            reference=f"trial7d_{email}",
+            days=7,
+        )
+        pulse.record(event="trial_7d_minted", product=product, path="/trial/mint")
+        return {"ok": True, "trial_days": 7, "entitlement": ent}
+
+    @router.post("/api/forgelaunch/referral/create")
+    async def create_referral(payload: dict[str, Any]) -> dict[str, Any]:
+        import hashlib as _hl
+
+        email = str(payload.get("email") or "trader@alphadesk.local").strip().lower()
+        code = "FORGE-" + _hl.sha256(email.encode()).hexdigest()[:6].upper()
+        return {
+            "email": email,
+            "referral_code": code,
+            "share_url": f"https://quantalpha.cloud.run/?ref={code}",
+            "reward": "+14 free Pro days for both referrer and referred trader",
+        }
+
+    @router.get("/api/forgelaunch/revenue/mrr")
+    async def revenue_mrr_dashboard(usd_to_zar: float = Query(default=18.65)) -> dict[str, Any]:
+        ents = gatekeeper.state.get("entitlements", [])
+        pro_n = sum(1 for e in ents if str(e.get("tier_id", "")).lower() == "pro" and e.get("provider") != "trial_7d")
+        trial_n = sum(1 for e in ents if e.get("provider") == "trial_7d")
+        mrr_usd = round(pro_n * 29.0, 2)
+        return {
+            "active_entitlements": len(ents),
+            "paid_pro_seats": pro_n,
+            "active_7d_trials": trial_n,
+            "mrr_usd": mrr_usd,
+            "arr_usd": round(mrr_usd * 12.0, 2),
+            "mrr_zar": round(mrr_usd * usd_to_zar, 2),
+            "payment_primary": "Paystack (South Africa ZAR/USD)",
+        }
+
     return router
