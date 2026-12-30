@@ -50,7 +50,19 @@ export default function CheckoutModal({
     setBusy(true);
     setError(null);
     try {
-      const refCode = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ref") || "" : "";
+      const qs = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const refCode = qs?.get("ref") || "";
+      let utm: Record<string, string> = {};
+      try {
+        const saved = typeof window !== "undefined" ? sessionStorage.getItem("foundry_utm") : null;
+        if (saved) utm = JSON.parse(saved);
+        if (qs) {
+          (["utm_source", "utm_medium", "utm_campaign", "utm_content"] as const).forEach((k) => {
+            const v = qs.get(k);
+            if (v) utm[k] = v;
+          });
+        }
+      } catch {}
       const res = await fetch("/api/forgelaunch/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -63,6 +75,10 @@ export default function CheckoutModal({
           provider,
           coupon_code: couponInfo?.valid ? coupon.trim() : "",
           referral_code: refCode,
+          utm_source: utm.utm_source || "",
+          utm_medium: utm.utm_medium || "",
+          utm_campaign: utm.utm_campaign || "",
+          utm_content: utm.utm_content || "",
           callback_url: `${window.location.origin}/portal`,
         }),
       });
@@ -93,7 +109,12 @@ export default function CheckoutModal({
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Sandbox verification failed");
       setMintedKey(data.entitlement.license_key);
-      window.forgePulse?.("license_issued", { product: productSlug, tier: tierId });
+      let utm: Record<string, string> = {};
+      try {
+        const saved = sessionStorage.getItem("foundry_utm");
+        if (saved) utm = JSON.parse(saved);
+      } catch {}
+      window.forgePulse?.("license_issued", { product: productSlug, tier: tierId, amount_usd: Number(data.entitlement.amount_usd || 0), ...utm });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sandbox completion failed");
     } finally {

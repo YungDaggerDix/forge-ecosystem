@@ -58,7 +58,7 @@ class ProductManifest(BaseModel):
     tagline: str
     category: str = "Software"
     status: Literal["LIVE", "BETA", "COMING_SOON"] = "LIVE"
-    theme_preset: Literal["quant_dark", "agency_editorial", "macro_broadsheet", "studio_slate"] = "quant_dark"
+    theme_preset: Literal["quant_dark", "agency_editorial", "macro_broadsheet", "studio_slate", "cinema_studio"] = "quant_dark"
     hero_headline: str = ""
     hero_subheadline: str = ""
     cta_primary_label: str = "Launch App"

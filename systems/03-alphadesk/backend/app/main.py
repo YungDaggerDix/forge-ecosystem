@@ -109,6 +109,7 @@ from app.subsystems_router import build_subsystems_router  # noqa: E402
 from app.v6_router import build_v6_router  # noqa: E402
 from packages.apexaudit.router import build_apexaudit_router  # noqa: E402
 from packages.forgelaunch.router import build_forgelaunch_router  # noqa: E402
+from packages.frame.router import build_frame_router  # noqa: E402
 
 fl_router = build_forgelaunch_router(settings.data_dir, mesh_router=mesh_router)
 app.include_router(build_subsystems_router(store, lakehouse, news_aggregator))
@@ -117,6 +118,17 @@ app.include_router(fl_router)
 app.include_router(
     build_apexaudit_router(
         settings.data_dir,
+        public_key_provider=lambda: fl_router.gatekeeper.public_key,  # type: ignore[attr-defined]
+        revoked_ids_provider=fl_router.growth.revoked_set,  # type: ignore[attr-defined]
+    )
+)
+app.include_router(
+    build_frame_router(
+        settings.data_dir,
+        catalog=fl_router.catalog,  # type: ignore[attr-defined]
+        pulse=fl_router.pulse,  # type: ignore[attr-defined]
+        gatekeeper=fl_router.gatekeeper,  # type: ignore[attr-defined]
+        mesh_router=mesh_router,
         public_key_provider=lambda: fl_router.gatekeeper.public_key,  # type: ignore[attr-defined]
         revoked_ids_provider=fl_router.growth.revoked_set,  # type: ignore[attr-defined]
     )

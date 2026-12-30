@@ -1,0 +1,90 @@
+slug: frame
+name: Frame
+tagline: Automated Video Scripting, Browser Canvas + Local GPU NVENC Studio, Channel Intelligence & USD Attribution
+category: Creator & Video Automation
+status: LIVE
+theme_preset: cinema_studio
+hero_headline: Turn any product brief into high-retention video and tracked USD revenue.
+hero_subheadline: Scan breakout outlier topics, script 0-5s hooks with live retention curves, export .webm video straight from your browser or send jobs to a local GPU NVENC worker, and measure exact USD RPM per 1,000 views.
+cta_primary_label: Launch Frame Studio
+live_url: https://frame-web-547694679981.europe-west2.run.app
+repo_path: systems/02-frame
+deployment_mode: Cloud browser studio or local GPU worker
+incumbent_monthly_usd: 215
+metrics_strip:
+  - value: "10 Desks"
+    label: Script to USD Attribution
+  - value: "$0/mo"
+    label: Browser .webm Export
+  - value: "3x Clips"
+    label: Auto 16:9 to 9:16 Slicer
+  - value: "168px"
+    label: Mobile Thumbnail Grader
+highlights:
+  - Outlier Desk finds breakout video angles via public RSS/HN trend feeds and grades title CTR power (0-100)
+  - Scriptroom imports live Foundry product briefs into multi-scene scripts with 3 Hook A/B variants and retention curves
+  - Studio Stage renders 16:9 and 9:16 motion-graphic videos with kinetic captions and 1-click browser .webm export
+  - Thumbnail Lab generates 3 high-contrast concepts with a 168px mobile feed preview and 1280x720 PNG download
+  - Local GPU NVENC worker queue supports hardware AV1/H.264 mastering, offline TTS, and -14 LUFS loudness normalization
+workflow_steps:
+  - step: "01"
+    title: Pick an outlier or import a Foundry brief
+    detail: Scan breakout topic velocity or import any live product manifest into Scriptroom with three scored hook variants.
+  - step: "02"
+    title: Preview & export in browser or queue locally
+    detail: Fine-tune scenes and kinetic captions on the Studio Stage canvas, export .webm immediately, or queue jobs to a local GPU worker.
+  - step: "03"
+    title: Slice Shorts, ship SEO & track USD RPM
+    detail: Download .srt/.ass captions, top 3 vertical cuts, a 1280x720 PNG thumbnail, and a UTM-tracked link tied directly to paid licenses.
+competitor_comparison:
+  - capability: Outlier Discovery & Title CTR Grading
+    incumbent: "$49/mo (VidIQ / TubeBuddy)"
+    ours: Included
+  - capability: Retention Scripting & Kinetic Caption Engine
+    incumbent: "$42/mo (Descript / Captions)"
+    ours: Included
+  - capability: Thumbnail Contrast & Mobile Feed Lab
+    incumbent: "$29/mo (Canva / Test Tools)"
+    ours: Included
+  - capability: Browser .webm + Local GPU AV1 Worker + Attribution
+    incumbent: "$95/mo (Cloud Render + Analytics)"
+    ours: Included
+tiers:
+  - id: free
+    name: Open Core
+    price_usd: 0
+    billing_period: forever
+    badge: FREE FOREVER
+    features:
+      - Outlier Desk trend scans & Title CTR grader
+      - Scriptroom with Foundry brief import & Hook A/B scoring
+      - Live Studio Stage 16:9 & 9:16 canvas preview + .webm export
+      - .srt/.ass kinetic captions, 3x Shorts slicer & Thumbnail Lab PNG export
+  - id: pro
+    name: Creator Pro
+    price_usd: 39
+    billing_period: monthly
+    badge: MOST POPULAR
+    highlighted: true
+    features:
+      - Everything in Open Core with 600 hourly API quota
+      - Batch Local GPU NVENC worker job queueing & manifest automation
+      - Full UTM-to-USD revenue attribution & RPM-SaaS dashboard
+      - Multi-channel SEO publish packs & credit-budget optimizer
+  - id: elite
+    name: Studio Agency
+    price_usd: 99
+    billing_period: monthly
+    badge: AGENCY TEAM
+    features:
+      - Everything in Creator Pro with 5,000 hourly API quota
+      - Unlimited client brand workspaces & Docker self-hosting kit
+      - Offline Ed25519 license validation & priority worker templates
+      - Dedicated batch export workflows for multi-channel networks
+faqs:
+  - q: Does Frame require expensive cloud video rendering fees?
+    a: No. Studio Stage composites multi-scene video, animated metric cards, and kinetic captions straight in your browser to export real .webm video at $0/mo cloud cost. Heavy AV1/H.264 mastering can run on your own local GPU worker.
+  - q: How does USD revenue attribution work without invasive cookies?
+    a: Frame mints unique campaign UTM links tied to Foundry's cookieless PulseMetrics tracker. When a viewer visits, starts checkout, or activates a paid USD license, Frame computes exact conversion and RPM-SaaS per 1,000 views.
+  - q: Are existing Foundry All-Access Pass keys supported?
+    a: Yes. Wildcard All-Access FORGE1 keys and legacy flowforge keys unlock Frame Creator Pro automatically.

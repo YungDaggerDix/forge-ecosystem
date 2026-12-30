@@ -28,6 +28,10 @@ class CheckoutRequest(BaseModel):
     callback_url: str = "https://example.com/checkout/complete"
     coupon_code: str = ""
     referral_code: str = ""
+    utm_source: str = ""
+    utm_medium: str = ""
+    utm_campaign: str = ""
+    utm_content: str = ""
 
 
 class SandboxCompleteRequest(BaseModel):
@@ -92,6 +96,8 @@ def build_forgelaunch_router(data_dir: Path, mesh_router: MeshGPURouter | None =
     repo_root = Path(__file__).resolve().parents[2]
     router.gatekeeper = gatekeeper  # type: ignore[attr-defined]
     router.growth = growth  # type: ignore[attr-defined]
+    router.catalog = catalog  # type: ignore[attr-defined]
+    router.pulse = pulse  # type: ignore[attr-defined]
 
     @router.get("/api/forgelaunch/catalog")
     async def get_catalog() -> dict[str, Any]:
@@ -169,13 +175,34 @@ def build_forgelaunch_router(data_dir: Path, mesh_router: MeshGPURouter | None =
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         vid = daily_visitor_hash(request.client.host if request.client else "0.0.0.0", request.headers.get("user-agent", ""))
+        utm_meta = {
+            k: v.strip()
+            for k, v in {
+                "utm_source": req.utm_source,
+                "utm_medium": req.utm_medium,
+                "utm_campaign": req.utm_campaign,
+                "utm_content": req.utm_content,
+            }.items()
+            if v and v.strip()
+        }
+        ref_id = str(session.get("reference") or "")
+        if ref_id and utm_meta and ref_id in gatekeeper.state.get("sessions", {}):
+            gatekeeper.state["sessions"][ref_id]["utm"] = utm_meta
         pulse.record(
             event="checkout_started",
             product=req.product_slug,
             path="/checkout",
             visitor_id=vid,
-            meta={"tier": req.tier_id, "currency": "USD", "provider": req.provider, "coupon": coupon["code"] if coupon["valid"] else ""},
+            meta={"tier": req.tier_id, "currency": "USD", "provider": req.provider, "coupon": coupon["code"] if coupon["valid"] else "", **utm_meta},
         )
+        if session.get("mode") == "instant_free" and session.get("entitlement"):
+            pulse.record(
+                event="license_issued",
+                product=req.product_slug,
+                path="/checkout/free",
+                visitor_id=vid,
+                meta={"tier": req.tier_id, "amount_usd": 0.0, **utm_meta},
+            )
         return {**session, "coupon_applied": coupon if coupon["valid"] else None}
 
     @router.post("/api/forgelaunch/checkout/sandbox-complete")
@@ -198,12 +225,13 @@ def build_forgelaunch_router(data_dir: Path, mesh_router: MeshGPURouter | None =
             amount_usd=float(ent.get("amount_usd") or 0.0),
         )
         vid = daily_visitor_hash(request.client.host if request.client else "0.0.0.0", request.headers.get("user-agent", ""))
+        utm_meta = sess.get("utm") if isinstance(sess.get("utm"), dict) else {}
         pulse.record(
             event="license_issued",
             product=ent["product_slug"],
             path="/checkout/complete",
             visitor_id=vid,
-            meta={"tier": ent["tier_id"], "amount_usd": ent.get("amount_usd", 0.0)},
+            meta={"tier": ent["tier_id"], "amount_usd": ent.get("amount_usd", 0.0), **utm_meta},
         )
         return {"ok": True, "entitlement": ent}
 
@@ -276,6 +304,10 @@ def build_forgelaunch_router(data_dir: Path, mesh_router: MeshGPURouter | None =
             **pulse.summary(None if product == "ALL" else product),
             "experiments": growth.experiment_summary(),
         }
+
+    @router.get("/api/forgelaunch/pulse/campaigns")
+    async def pulse_campaigns() -> dict[str, Any]:
+        return {"campaigns": pulse.campaign_attribution_summary()}
 
     # ---- SplitLab A/B Experiments (#FL.6) ----
     @router.get("/api/forgelaunch/experiments/assign")

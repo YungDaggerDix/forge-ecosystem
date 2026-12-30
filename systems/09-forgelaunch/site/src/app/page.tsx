@@ -46,11 +46,11 @@ export default function FoundryHubPage() {
     const res = await fetch("/api/forgelaunch/waitlist", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: waitEmail.trim(), product_slug: "frame", source: "foundry_hub" }),
+      body: JSON.stringify({ email: waitEmail.trim(), product_slug: "operator-desk", source: "foundry_hub" }),
     });
     if (res.ok) {
       const d = await res.json();
-      setWaitMsg(`You're on the early-access list (#${d.waitlist_position}) for Frame.`);
+      setWaitMsg(`You're on the early-access list (#${d.waitlist_position}) for Operator Desk.`);
       setWaitEmail("");
     }
   }
@@ -212,16 +212,16 @@ export default function FoundryHubPage() {
           <section className="fl-section">
             <div style={{ maxWidth: "660px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "10px" }}>
-                <BrandLogo slug="frame" size={32} />
-                <span className="fl-kicker" style={{ marginBottom: 0 }}>Coming Next · Video Studio</span>
+                <BrandLogo slug="foundry" size={32} />
+                <span className="fl-kicker" style={{ marginBottom: 0 }}>Coming Next · Phase 4 Operations</span>
               </div>
-              <h2 className="fl-h2">Frame — Automated Video Scripting &amp; Assembly Studio</h2>
+              <h2 className="fl-h2">Operator Desk — Command Inbox, Private RAG &amp; Multi-Venture P&amp;L</h2>
               <p style={{ marginTop: "10px", fontSize: "14.5px", color: "var(--fl-ink-2)" }}>
-                Join early access for automated YouTube &amp; Shorts scripting, hardware-accelerated video assembly, and conversion attribution.
+                Frame is now live in the catalog above. Join early access for our unified operator inbox, local audio/document RAG search, and consolidated USD P&amp;L ledger.
               </p>
               <form onSubmit={joinWaitlist} style={{ display: "flex", gap: "10px", marginTop: "18px", flexWrap: "wrap" }}>
                 <input id="input-waitlist-email" type="email" required placeholder="you@company.com" className="fl-input" style={{ maxWidth: "320px" }} value={waitEmail} onChange={(e) => setWaitEmail(e.target.value)} />
-                <button id="btn-join-waitlist" type="submit" className="fl-btn fl-btn-primary">Join Frame Waitlist</button>
+                <button id="btn-join-waitlist" type="submit" className="fl-btn fl-btn-primary">Join Operator Desk Waitlist</button>
               </form>
               {waitMsg && <div style={{ marginTop: "10px", fontSize: "13px", color: "var(--fl-signal)", fontWeight: 600 }}>{waitMsg}</div>}
             </div>
@@ -238,6 +238,7 @@ export default function FoundryHubPage() {
           <div style={{ display: "flex", gap: "18px", flexWrap: "wrap" }}>
             <Link href="/p/alphadesk">AlphaDesk</Link>
             <Link href="/p/outreachaudit">OutreachAudit</Link>
+            <Link href="/p/frame">Frame</Link>
             <Link href="/p/macropulse">MacroPulse</Link>
             <Link href="/p/chartforge">ChartForge</Link>
             <Link href="/portal">Portal</Link>

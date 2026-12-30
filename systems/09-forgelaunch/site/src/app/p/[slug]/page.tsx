@@ -36,7 +36,21 @@ export default function BespokeProductLandingPage({ params }: { params: Promise<
       .then((data) => {
         if (data?.product) {
           setProduct(data.product);
-          window.forgePulse?.("pricing_view", { product: data.product.slug });
+          let utm: Record<string, string> = {};
+          try {
+            const q = new URLSearchParams(window.location.search);
+            (["utm_source", "utm_medium", "utm_campaign", "utm_content"] as const).forEach((k) => {
+              const v = q.get(k);
+              if (v) utm[k] = v;
+            });
+            if (Object.keys(utm).length > 0) {
+              sessionStorage.setItem("foundry_utm", JSON.stringify(utm));
+            } else {
+              const saved = sessionStorage.getItem("foundry_utm");
+              if (saved) utm = JSON.parse(saved);
+            }
+          } catch {}
+          window.forgePulse?.("pricing_view", { product: data.product.slug, ...utm });
         }
       })
       .catch(() => setNotFoundErr(true));

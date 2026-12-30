@@ -25,6 +25,11 @@ export default function ProductShowcaseHero({ slug }: { slug: string }) {
   const [replayBars, setReplayBars] = useState(7);
   const [autoPlay, setAutoPlay] = useState(false);
 
+  // 5. Frame Interactive Timeline & Aspect Switcher
+  const [frameAspect, setFrameAspect] = useState<"16:9" | "9:16">("16:9");
+  const [framePlaying, setFramePlaying] = useState(true);
+  const [frameHead, setFrameHead] = useState(28);
+
   useEffect(() => {
     if (slug !== "macropulse") return;
     const t = setInterval(() => setCountdownSec((s) => (s > 0 ? s - 1 : 50820)), 1000);
@@ -38,6 +43,14 @@ export default function ProductShowcaseHero({ slug }: { slug: string }) {
     }, 850);
     return () => clearInterval(t);
   }, [slug, autoPlay]);
+
+  useEffect(() => {
+    if (slug !== "frame" || !framePlaying) return;
+    const t = setInterval(() => {
+      setFrameHead((p) => (p >= 96 ? 4 : p + 2));
+    }, 240);
+    return () => clearInterval(t);
+  }, [slug, framePlaying]);
 
   if (slug === "alphadesk") {
     const presets = [
@@ -335,6 +348,92 @@ export default function ProductShowcaseHero({ slug }: { slug: string }) {
               </div>
             </div>
           ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (slug === "frame") {
+    const tracks = [
+      { label: "HOOK", start: 0, width: 22, color: "var(--fl-warn)" },
+      { label: "PROOF", start: 23, width: 32, color: "var(--fl-signal)" },
+      { label: "CAPTIONS", start: 5, width: 88, color: "rgba(245, 158, 11, 0.55)" },
+      { label: "UTM CTA", start: 72, width: 26, color: "#38bdf8" },
+    ];
+    return (
+      <div className="fl-card" style={{ padding: "22px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "12px", borderBottom: "1px solid var(--fl-border)", flexWrap: "wrap", gap: "8px" }}>
+          <span className="fl-mono" style={{ fontSize: "11px", color: "var(--fl-muted)" }}>FRAME // STUDIO COMPOSITOR</span>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button type="button" onClick={() => setFrameAspect("16:9")} className={`fl-btn fl-btn-sm ${frameAspect === "16:9" ? "fl-btn-primary" : ""}`} style={{ padding: "4px 9px", fontSize: "11px" }}>16:9</button>
+            <button type="button" onClick={() => setFrameAspect("9:16")} className={`fl-btn fl-btn-sm ${frameAspect === "9:16" ? "fl-btn-primary" : ""}`} style={{ padding: "4px 9px", fontSize: "11px" }}>9:16</button>
+            <button type="button" onClick={() => setFramePlaying((p) => !p)} className="fl-btn fl-btn-sm" style={{ padding: "4px 9px", fontSize: "11px" }}>
+              {framePlaying ? <Pause size={11} /> : <Play size={11} />}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px", marginTop: "14px" }}>
+          <div className="fl-card-flat" style={{ padding: "11px" }}>
+            <div className="fl-mono" style={{ fontSize: "10px", color: "var(--fl-muted)" }}>RPM-SAAS</div>
+            <div style={{ fontSize: "19px", fontWeight: 800, color: "var(--fl-warn)", marginTop: "2px" }}>
+              <AnimatedNumber value={48.5} prefix="$" decimals={2} />
+            </div>
+          </div>
+          <div className="fl-card-flat" style={{ padding: "11px" }}>
+            <div className="fl-mono" style={{ fontSize: "10px", color: "var(--fl-muted)" }}>30S HOLD</div>
+            <div style={{ fontSize: "19px", fontWeight: 800, color: "var(--fl-signal)", marginTop: "2px" }}>
+              <AnimatedNumber value={74.2} suffix="%" decimals={1} />
+            </div>
+          </div>
+          <div className="fl-card-flat" style={{ padding: "11px" }}>
+            <div className="fl-mono" style={{ fontSize: "10px", color: "var(--fl-muted)" }}>CLOUD RENDER</div>
+            <div style={{ fontSize: "19px", fontWeight: 800, marginTop: "2px" }}>$0/mo</div>
+          </div>
+        </div>
+
+        {/* Live aspect frame + retention curve */}
+        <div className="fl-card-flat" style={{ marginTop: "14px", padding: "12px", display: "flex", alignItems: "center", gap: "12px" }}>
+          <div
+            style={{
+              width: frameAspect === "9:16" ? "44px" : "92px",
+              height: frameAspect === "9:16" ? "76px" : "52px",
+              borderRadius: "7px",
+              border: "2px solid var(--fl-warn)",
+              background: "var(--fl-bg)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              transition: "all 0.22s ease",
+              fontSize: "10px",
+              fontWeight: 800,
+              color: "var(--fl-warn)",
+            }}
+            className="fl-mono"
+          >
+            {frameAspect}
+          </div>
+          <svg viewBox="0 0 220 62" style={{ width: "100%", height: "62px", display: "block" }}>
+            <polyline points="0,8 40,16 80,22 130,30 180,36 220,42" fill="none" stroke="var(--fl-signal)" strokeWidth="1.5" strokeDasharray="4 4" />
+            <polyline points="0,8 40,13 80,17 130,22 180,28 220,31" fill="none" stroke="var(--fl-warn)" strokeWidth="2.4" strokeLinejoin="round" />
+            <circle cx={(frameHead / 100) * 220} cy={8 + (frameHead / 100) * 23} r="4" fill="var(--fl-warn)" />
+          </svg>
+        </div>
+
+        {/* 4-Track Animated Timeline */}
+        <div className="fl-card-flat" style={{ marginTop: "12px", padding: "12px", position: "relative", overflow: "hidden" }}>
+          <div style={{ display: "grid", gap: "7px" }}>
+            {tracks.map((tr) => (
+              <div key={tr.label} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span className="fl-mono" style={{ width: "58px", fontSize: "9.5px", color: "var(--fl-muted)", flexShrink: 0 }}>{tr.label}</span>
+                <div style={{ flex: 1, height: "12px", borderRadius: "4px", background: "var(--fl-bg)", position: "relative", overflow: "hidden" }}>
+                  <div style={{ position: "absolute", left: `${tr.start}%`, width: `${tr.width}%`, top: 0, bottom: 0, background: tr.color, borderRadius: "4px", opacity: 0.85 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ position: "absolute", top: 0, bottom: 0, left: `calc(78px + (100% - 90px) * ${frameHead / 100})`, width: "2px", background: "var(--fl-ink)", opacity: 0.85, transition: "left 0.2s linear", pointerEvents: "none" }} />
         </div>
       </div>
     );

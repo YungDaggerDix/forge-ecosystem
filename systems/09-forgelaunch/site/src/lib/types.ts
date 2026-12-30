@@ -14,7 +14,7 @@ export interface ProductManifest {
   tagline: string;
   category: string;
   status: string;
-  theme_preset: "quant_dark" | "agency_editorial" | "macro_broadsheet" | "studio_slate";
+  theme_preset: "quant_dark" | "agency_editorial" | "macro_broadsheet" | "studio_slate" | "cinema_studio";
   hero_headline: string;
   hero_subheadline: string;
   cta_primary_label: string;
