@@ -513,3 +513,12 @@ class AlphaDeskStore:
                 return None
             rows.sort(key=lambda r: r.get("created_at", ""), reverse=True)
             return BacktestReport.model_validate_json(rows[0]["payload_json"])
+
+    def get_backtest(self, run_id: str) -> BacktestReport | None:
+        if self._use_sqlite:
+            with self._connect() as conn:
+                row = conn.execute("SELECT payload_json FROM backtest_runs WHERE run_id = ?", (run_id,)).fetchone()
+            return BacktestReport.model_validate_json(row["payload_json"]) if row else None
+        with self._lock:
+            row = self._state["backtest_runs"].get(run_id)
+            return BacktestReport.model_validate_json(row["payload_json"]) if row else None

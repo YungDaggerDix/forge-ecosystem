@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { User } from "firebase/auth";
 import AlienTopDock, { type WorkspaceTab } from "@/components/AlienTopDock";
 import BacktestLabView from "@/components/BacktestLabView";
+import ChartForgeView from "@/components/ChartForgeView";
 import ConsultantOpsView from "@/components/ConsultantOpsView";
+import EyeHawkHUD from "@/components/EyeHawkHUD";
 import JournalView from "@/components/JournalView";
 import NewsMacroView from "@/components/NewsMacroView";
 import ScannerView from "@/components/ScannerView";
 import ScreenerView from "@/components/ScreenerView";
 import SystemBuilderView from "@/components/SystemBuilderView";
+import VeloFlowAndLiqMapView from "@/components/VeloFlowAndLiqMapView";
 import WatchlistView from "@/components/WatchlistView";
 import { apiFetch } from "@/lib/api";
 import {
@@ -19,28 +22,32 @@ import {
   subscribeAuth,
   syncVaultStrategyCloud,
 } from "@/lib/firebase";
-import type { AlienTheme, DeskKind, HealthSnapshot, StrategySpec } from "@/lib/types";
+import type { AlienTheme, DeskKind, EyeHawkScreenContext, HealthSnapshot, ScreenerRow, StrategySpec } from "@/lib/types";
 
 const INITIAL_TABS: WorkspaceTab[] = [
-  { id: "tab-watchlist", kind: "watchlist", title: "Watchlist & Chart" },
-  { id: "tab-backtest", kind: "backtest", title: "Backtest Lab" },
-  { id: "tab-builder", kind: "builder", title: "System Vault" },
+  { id: "tab-watchlist", kind: "watchlist", title: "Chart" },
+  { id: "tab-veloflow", kind: "veloflow", title: "Velo & Liq" },
+  { id: "tab-backtest", kind: "backtest", title: "Backtest" },
+  { id: "tab-builder", kind: "builder", title: "Vault" },
   { id: "tab-screener", kind: "screener", title: "Screener" },
-  { id: "tab-macro", kind: "macro", title: "Macro & News" },
-  { id: "tab-scanner", kind: "scanner", title: "Trigger Radar" },
+  { id: "tab-macro", kind: "macro", title: "Macro" },
+  { id: "tab-scanner", kind: "scanner", title: "Radar" },
   { id: "tab-journal", kind: "journal", title: "Journal" },
-  { id: "tab-consultant", kind: "consultant", title: "AI & 5060Ti" },
+  { id: "tab-consultant", kind: "consultant", title: "AI & GPU" },
+  { id: "tab-replay", kind: "replay", title: "Replay" },
 ];
 
 const KIND_LABELS: Record<DeskKind, string> = {
-  watchlist: "Watchlist & Chart",
-  backtest: "Backtest Lab",
-  builder: "System Vault",
+  watchlist: "Chart",
+  veloflow: "Velo & Liq",
+  replay: "Replay",
+  backtest: "Backtest",
+  builder: "Vault",
   screener: "Screener",
-  macro: "Macro & News",
-  scanner: "Trigger Radar",
+  macro: "Macro",
+  scanner: "Radar",
   journal: "Journal",
-  consultant: "AI & 5060Ti",
+  consultant: "AI & GPU",
 };
 
 export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?: DeskKind }) {
@@ -50,6 +57,7 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
     return match ? match.id : "tab-watchlist";
   });
   const [selectedSymbol, setSelectedSymbol] = useState("BTCUSDT");
+  const [focusedScreenerRow, setFocusedScreenerRow] = useState<ScreenerRow | null>(null);
   const [theme, setTheme] = useState<AlienTheme>("obsidian-silver");
   const [dockPinned, setDockPinned] = useState<boolean>(true);
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
@@ -190,6 +198,7 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
 
   const handleSendToBacktest = useCallback(
     (spec: StrategySpec) => {
+      if (spec.symbols?.[0]) setSelectedSymbol(spec.symbols[0]);
       setIncomingBacktestSpec(spec);
       focusOrOpenDesk("backtest");
     },
@@ -205,6 +214,23 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
     },
     [authUser]
   );
+
+  const activeTabObj = useMemo(() => tabs.find((t) => t.id === activeTabId) || tabs[0], [tabs, activeTabId]);
+
+  const eyehawkContext: EyeHawkScreenContext = useMemo(() => {
+    const isScreener = activeTabObj?.kind === "screener";
+    const row = isScreener ? focusedScreenerRow : null;
+    return {
+      active_tab: activeTabObj?.title || "Chart",
+      selected_symbol: row?.symbol || selectedSymbol,
+      timeframe: row?.timeframe || "1h",
+      focus_rsi: row ? row.rsi14 : null,
+      focus_choch: row ? row.recent_choch : null,
+      summary: row
+        ? `Screener focus: ${row.symbol} (${row.timeframe}) RSI=${row.rsi14}, CHoCH=${row.recent_choch}, Sweep=${row.recent_sweep}, Regime=${row.regime}, LongRatio=${row.long_ratio_pct}%`
+        : `Active desk: ${activeTabObj?.title || "Chart"} on ${selectedSymbol}`,
+    };
+  }, [activeTabObj, focusedScreenerRow, selectedSymbol]);
 
   return (
     <div className="alien-shell">
@@ -233,6 +259,10 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
               {tab.kind === "watchlist" && (
                 <WatchlistView selectedSymbol={selectedSymbol} onSelectSymbol={setSelectedSymbol} />
               )}
+              {tab.kind === "veloflow" && (
+                <VeloFlowAndLiqMapView defaultSymbol={selectedSymbol} onAskEyeHawk={handleAskAIWithPrompt} />
+              )}
+              {tab.kind === "replay" && <ChartForgeView defaultSymbol={selectedSymbol} />}
               {tab.kind === "backtest" && (
                 <BacktestLabView
                   defaultSymbol={selectedSymbol}
@@ -251,6 +281,7 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
               )}
               {tab.kind === "screener" && (
                 <ScreenerView
+                  onFocusRow={setFocusedScreenerRow}
                   onOpenChart={(sym) => {
                     setSelectedSymbol(sym);
                     focusOrOpenDesk("watchlist");
@@ -279,12 +310,15 @@ export function AlphaDeskWorkspace({ initialKind = "watchlist" }: { initialKind?
                   onRefreshHealth={loadHealth}
                   incomingPrompt={incomingAIPrompt}
                   onClearIncomingPrompt={() => setIncomingAIPrompt(null)}
+                  onLoadRecommendedStrategy={handleSendToBacktest}
                 />
               )}
             </div>
           );
         })}
       </main>
+
+      <EyeHawkHUD screenContext={eyehawkContext} onLoadRecommendedStrategy={handleSendToBacktest} />
     </div>
   );
 }

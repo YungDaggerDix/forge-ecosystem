@@ -25,6 +25,8 @@ export type SkipReason =
 export type AlienTheme = "obsidian-silver" | "obsidian-gold";
 export type DeskKind =
   | "watchlist"
+  | "veloflow"
+  | "replay"
   | "backtest"
   | "builder"
   | "screener"
@@ -57,6 +59,20 @@ export interface CandlePoint {
   volume: number;
   ema12: number;
   ema21: number;
+  ema50?: number;
+  ema200?: number;
+  bb_upper?: number | null;
+  bb_mid?: number | null;
+  bb_lower?: number | null;
+  supertrend?: number | null;
+  supertrend_dir?: number;
+  vwap?: number | null;
+  rsi14?: number | null;
+  macd?: number | null;
+  macd_signal?: number | null;
+  macd_hist?: number | null;
+  adx14?: number | null;
+  cvd?: number | null;
 }
 
 export interface KeyLevel {
@@ -65,6 +81,15 @@ export interface KeyLevel {
   timeframe: Timeframe;
   strength: number;
   confirmed_at_ms: number;
+}
+
+export interface LiqOverlayBand {
+  price: number;
+  band_low: number;
+  band_high: number;
+  side: "LONG_LIQ" | "SHORT_LIQ";
+  intensity: number;
+  distance_pct: number;
 }
 
 export interface MarketCandlesResponse {
@@ -80,6 +105,7 @@ export interface MarketCandlesResponse {
   conviction_pct?: number;
   bias_label?: "LONG" | "SHORT" | "NEUTRAL";
   key_levels: KeyLevel[];
+  liq_overlay_bands?: LiqOverlayBand[];
   candles: CandlePoint[];
 }
 
@@ -141,7 +167,13 @@ export interface StrategySpec {
   sequence_window_bars: number;
   strategy_archetype?: string | null;
   auto_fill_rationale?: string[];
-  entry_order_type: "MARKET_NEXT_OPEN" | "LIMIT_PULLBACK_EMA" | "LIMIT_ATR_OFFSET" | "STOP_BREAKOUT";
+  entry_order_type:
+    | "MARKET_NEXT_OPEN"
+    | "LIMIT_FVG_RETEST"
+    | "LIMIT_SWING_RETEST"
+    | "LIMIT_PULLBACK_EMA"
+    | "LIMIT_ATR_OFFSET"
+    | "STOP_BREAKOUT";
   entry_limit_offset_atr: number;
   entry_limit_expiry_bars: number;
   trend_filters: IndicatorCondition[];
@@ -149,8 +181,10 @@ export interface StrategySpec {
   key_level_lookback: number;
   key_level_pivot_window: number;
   risk_model: {
-    stop_loss_type: "ATR_MULTIPLE" | "SWING_STRUCTURE" | "EMA_INVALIDATION" | "FIXED_PCT";
+    stop_loss_type: "RELEVANT_SWING_LEVEL" | "SWING_STRUCTURE" | "ATR_MULTIPLE" | "EMA_INVALIDATION" | "FIXED_PCT";
     stop_loss_value: number;
+    swing_lookback_bars?: number;
+    exact_1r_fee_inclusive?: boolean;
     take_profit_rr: number[];
     tp_weights: number[];
     risk_per_trade_pct: number;
@@ -170,6 +204,15 @@ export interface StrategySpec {
   };
   cooldown_bars: number;
   vault_meta?: StrategyVaultMeta;
+}
+
+export interface EyeHawkScreenContext {
+  active_tab: string;
+  selected_symbol: string;
+  timeframe?: string;
+  focus_rsi?: number | null;
+  focus_choch?: string | null;
+  summary?: string;
 }
 
 export interface FunnelStageStat {
@@ -522,4 +565,44 @@ export interface ConsultantResponse {
   tools_executed: string[];
   citations: string[];
   structured_data: Record<string, unknown>;
+}
+
+export interface MacroPulseEvent {
+  event_id: string;
+  event_key: string;
+  title: string;
+  country: string;
+  impact: "HIGH" | "MEDIUM" | "LOW" | "HOLIDAY";
+  timestamp_ms: number;
+  iso_time: string;
+  minutes_until: number;
+  actual: string;
+  forecast: string;
+  previous: string;
+  inverse_indicator: boolean;
+  beat_miss: "BEAT" | "MISS" | "INLINE" | "PENDING";
+  signed_surprise: number | null;
+  surprise_z: number | null;
+  history_n: number;
+  is_crypto_critical: boolean;
+  source: string;
+}
+
+export interface MacroSessionRow {
+  session: string;
+  open_utc: number;
+  close_utc: number;
+  is_open: boolean;
+}
+
+export interface MacroReactionRow {
+  event: string;
+  n: number;
+  mean_ret_1h: number;
+  mean_ret_4h: number;
+  mean_ret_24h: number;
+  mean_abs_1h: number;
+  mean_abs_4h: number;
+  up_rate_4h: number;
+  vol_expansion_1h: number;
 }

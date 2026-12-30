@@ -1,17 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CandlestickChart, FlaskConical, RefreshCw, Sparkles } from "lucide-react";
+import { CandlestickChart, Flame, FlaskConical, RefreshCw, Sparkles } from "lucide-react";
+import DerivPulsePanel from "@/components/DerivPulsePanel";
 import DirectionalRatioBar from "@/components/DirectionalRatioBar";
+import TermTip from "@/components/TermTip";
 import { apiFetch, fmtPct, fmtPrice, fmtUsd } from "@/lib/api";
 import type { ScreenerRow, Timeframe } from "@/lib/types";
 
 interface ScreenerViewProps {
   onOpenChart: (symbol: string) => void;
   onBacktestSymbol: (symbol: string) => void;
+  onFocusRow?: (row: ScreenerRow) => void;
 }
 
-export default function ScreenerView({ onOpenChart, onBacktestSymbol }: ScreenerViewProps) {
+export default function ScreenerView({ onOpenChart, onBacktestSymbol, onFocusRow }: ScreenerViewProps) {
+  const [subTab, setSubTab] = useState<"screener" | "derivpulse">("screener");
   const [timeframe, setTimeframe] = useState<Timeframe>("4h");
   const [filter, setFilter] = useState<"ALL" | "REVERSAL" | "BULL" | "BEAR">("ALL");
   const [rows, setRows] = useState<ScreenerRow[]>([]);
@@ -28,12 +32,15 @@ export default function ScreenerView({ onOpenChart, onBacktestSymbol }: Screener
       );
       setRows(res.rows);
       setScannedAt(res.scanned_at);
+      if (res.rows.length > 0 && onFocusRow) {
+        onFocusRow(res.rows[0]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Screener scan failed");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onFocusRow]);
 
   useEffect(() => {
     loadScreener(timeframe);
@@ -50,30 +57,52 @@ export default function ScreenerView({ onOpenChart, onBacktestSymbol }: Screener
     <>
       <div className="page-header">
         <div>
-          <h1>Multi-Timeframe Market Screener &amp; Confluence Matrix</h1>
+          <h1>Multi-TF Market Screener &amp; DerivPulse Derivatives Desk</h1>
           <p>
-            Scan every watchlist pair simultaneously for 100% causal Long/Short ratios, Liquidity Sweeps, Market Structure Breaks (CHoCH), HTF bias alignment, ATR volatility, and funding rates.
+            Scan every pair for 100% causal Long/Short ratios, Sweeps &amp; CHoCH, or switch to DerivPulse (Coinglass alternative) for multi-venue Open Interest, 8h Funding, Squeeze Crowding, and Liquidation Clusters.
           </p>
         </div>
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
           <div className="seg-group">
-            {(["15m", "30m", "1h", "4h", "1d"] as Timeframe[]).map((tf) => (
-              <button
-                key={tf}
-                className={`seg-btn ${timeframe === tf ? "active" : ""}`}
-                onClick={() => setTimeframe(tf)}
-              >
-                {tf}
-              </button>
-            ))}
+            <button
+              id="btn-subtab-screener"
+              className={`seg-btn ${subTab === "screener" ? "active" : ""}`}
+              onClick={() => setSubTab("screener")}
+            >
+              Multi-TF Screener
+            </button>
+            <button
+              id="btn-subtab-derivpulse"
+              className={`seg-btn ${subTab === "derivpulse" ? "active" : ""}`}
+              onClick={() => setSubTab("derivpulse")}
+            >
+              <Flame size={11} /> DerivPulse (OI &amp; Liq)
+            </button>
           </div>
-          <button className="btn btn-primary btn-sm" onClick={() => loadScreener(timeframe)} disabled={loading}>
-            <RefreshCw size={12} /> {loading ? "Scanning..." : "Refresh Matrix"}
-          </button>
+          {subTab === "screener" && (
+            <>
+              <div className="seg-group">
+                {(["15m", "30m", "1h", "4h", "1d"] as Timeframe[]).map((tf) => (
+                  <button
+                    key={tf}
+                    className={`seg-btn ${timeframe === tf ? "active" : ""}`}
+                    onClick={() => setTimeframe(tf)}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+              <button className="btn btn-primary btn-sm" onClick={() => loadScreener(timeframe)} disabled={loading}>
+                <RefreshCw size={12} /> {loading ? "Scanning..." : "Refresh Matrix"}
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {error && <div className="alert-banner">{error}</div>}
+      {subTab === "derivpulse" && <DerivPulsePanel />}
+      {subTab === "screener" && (
 
       <section className="panel">
         <div className="panel-header">
@@ -102,19 +131,19 @@ export default function ScreenerView({ onOpenChart, onBacktestSymbol }: Screener
           <table className="data-table">
             <thead>
               <tr>
-                <th>Pair</th>
+                <th>Pair / <TermTip term="regime" label="Regime" /></th>
                 <th>Price / 24h</th>
                 <th>{timeframe.toUpperCase()} / HTF Bias</th>
                 <th style={{ minWidth: "210px" }}>Long / Short Ratio (100%)</th>
-                <th>Sweep / CHoCH</th>
+                <th><TermTip term="choch" label="Sweep / CHoCH" /></th>
                 <th>RSI / ATR%</th>
-                <th>Funding / Vol</th>
+                <th><TermTip term="funding" label="Funding / Vol" /></th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody className="mono">
               {filtered.map((r) => (
-                <tr key={r.symbol}>
+                <tr key={r.symbol} onMouseEnter={() => onFocusRow?.(r)} onClick={() => onFocusRow?.(r)}>
                   <td>
                     <div style={{ fontWeight: 700 }}>{r.symbol}</div>
                     <div className="text-muted" style={{ fontSize: "10.5px" }}>{r.regime}</div>
@@ -189,6 +218,7 @@ export default function ScreenerView({ onOpenChart, onBacktestSymbol }: Screener
           </table>
         </div>
       </section>
+      )}
     </>
   );
 }

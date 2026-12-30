@@ -9,10 +9,10 @@ async function proxyToBackend(req: NextRequest, context: { params: Promise<{ pat
   const targetUrl = `${backendBase}/api/${path.join("/")}${query}`;
 
   const headers = new Headers();
-  const ct = req.headers.get("content-type");
-  if (ct) headers.set("content-type", ct);
-  const accept = req.headers.get("accept");
-  if (accept) headers.set("accept", accept);
+  for (const h of ["content-type", "accept", "user-agent", "x-paystack-signature", "x-signature"]) {
+    const v = req.headers.get(h);
+    if (v) headers.set(h, v);
+  }
 
   const hasBody = !["GET", "HEAD"].includes(req.method.toUpperCase());
   const body = hasBody ? await req.arrayBuffer() : undefined;

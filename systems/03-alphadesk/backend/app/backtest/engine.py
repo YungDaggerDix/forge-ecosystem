@@ -29,6 +29,26 @@ from packages.shared_schemas.alphadesk import (
 from app.strategy.dsl import evaluate_strategy_signals
 
 
+def _find_recent_causal_fvg_mid(
+    direction: str, bar_idx: int, highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, atr: float, lookback: int = 16
+) -> float:
+    """Find the most recent unmitigated causal 3-bar FVG midpoint in [bar_idx-lookback .. bar_idx]."""
+    start = max(2, bar_idx - lookback)
+    for k in range(bar_idx, start - 1, -1):
+        if direction == "LONG" and float(lows[k]) > float(highs[k - 2]):
+            bot, top = float(highs[k - 2]), float(lows[k])
+            later_min = float(np.min(lows[k + 1 : bar_idx + 1])) if k < bar_idx else np.inf
+            if later_min > bot:
+                return (top + bot) * 0.5
+        elif direction == "SHORT" and float(highs[k]) < float(lows[k - 2]):
+            bot, top = float(highs[k]), float(lows[k - 2])
+            later_max = float(np.max(highs[k + 1 : bar_idx + 1])) if k < bar_idx else -np.inf
+            if later_max < top:
+                return (top + bot) * 0.5
+    # Fallback shallow limit pullback if no unmitigated FVG exists
+    return float(closes[bar_idx]) - atr * 0.35 if direction == "LONG" else float(closes[bar_idx]) + atr * 0.35
+
+
 def compute_stop_loss(
     direction: str,
     entry_price: float,
@@ -39,10 +59,11 @@ def compute_stop_loss(
     ema_slow: float,
     sl_type: str,
     sl_val: float,
+    swing_lookback: int = 14,
 ) -> float:
     """Compute causal stop-loss level bounded to realistic volatility distance."""
-    min_dist = max(entry_price * 0.0025, atr * 0.5)
-    max_dist = max(entry_price * 0.06, atr * 4.5)
+    min_dist = max(entry_price * 0.0020, atr * 0.35)
+    max_dist = max(entry_price * 0.07, atr * 5.0)
 
     if sl_type == "FIXED_PCT":
         dist = entry_price * (sl_val / 100.0)
@@ -50,14 +71,23 @@ def compute_stop_loss(
         dist = atr * sl_val
     elif sl_type == "EMA_INVALIDATION":
         dist = abs(entry_price - ema_slow) + atr * 0.35
-    else:  # SWING_STRUCTURE
-        lb = max(0, bar_idx - 10)
+    elif sl_type == "RELEVANT_SWING_LEVEL":
+        lb = max(0, bar_idx - max(3, swing_lookback))
+        pad = atr * max(0.05, min(0.5, (sl_val - 1.0) * 0.25 if sl_val > 1.0 else 0.12))
         if direction == "LONG":
             swing_low = float(np.min(lows[lb : bar_idx + 1]))
-            dist = (entry_price - swing_low) + atr * 0.25
+            dist = max(min_dist, (entry_price - swing_low) + pad)
         else:
             swing_high = float(np.max(highs[lb : bar_idx + 1]))
-            dist = (swing_high - entry_price) + atr * 0.25
+            dist = max(min_dist, (swing_high - entry_price) + pad)
+    else:  # SWING_STRUCTURE
+        lb = max(0, bar_idx - max(6, swing_lookback))
+        if direction == "LONG":
+            swing_low = float(np.min(lows[lb : bar_idx + 1]))
+            dist = (entry_price - swing_low) + atr * 0.20 * max(0.5, min(2.5, sl_val))
+        else:
+            swing_high = float(np.max(highs[lb : bar_idx + 1]))
+            dist = (swing_high - entry_price) + atr * 0.20 * max(0.5, min(2.5, sl_val))
 
     dist = max(min_dist, min(max_dist, dist))
     if direction == "LONG":
@@ -283,6 +313,34 @@ def run_backtest(
                         entry_bar = w
                         entry_price = max(float(opens[w]), limit_px)
                         break
+            elif spec.entry_order_type == "LIMIT_FVG_RETEST":
+                limit_px = _find_recent_causal_fvg_mid(
+                    trade_dir, i, highs, lows, closes, float(atr14[i]), lookback=max(10, risk.swing_lookback_bars)
+                )
+                used_maker_entry = True
+                for w in range(i + 1, max_wait + 1):
+                    if trade_dir == "LONG" and float(lows[w]) <= limit_px:
+                        entry_bar = w
+                        entry_price = min(float(opens[w]), limit_px)
+                        break
+                    if trade_dir == "SHORT" and float(highs[w]) >= limit_px:
+                        entry_bar = w
+                        entry_price = max(float(opens[w]), limit_px)
+                        break
+            elif spec.entry_order_type == "LIMIT_SWING_RETEST":
+                lb_sw = max(0, i - max(4, risk.swing_lookback_bars))
+                sw_ext = float(np.min(lows[lb_sw : i + 1])) if trade_dir == "LONG" else float(np.max(highs[lb_sw : i + 1]))
+                limit_px = float(closes[i]) * 0.62 + sw_ext * 0.38
+                used_maker_entry = True
+                for w in range(i + 1, max_wait + 1):
+                    if trade_dir == "LONG" and float(lows[w]) <= limit_px:
+                        entry_bar = w
+                        entry_price = min(float(opens[w]), limit_px)
+                        break
+                    if trade_dir == "SHORT" and float(highs[w]) >= limit_px:
+                        entry_bar = w
+                        entry_price = max(float(opens[w]), limit_px)
+                        break
             elif spec.entry_order_type == "LIMIT_ATR_OFFSET":
                 offset = float(atr14[i]) * spec.entry_limit_offset_atr
                 limit_px = float(closes[i]) - offset if trade_dir == "LONG" else float(closes[i]) + offset
@@ -312,6 +370,7 @@ def run_backtest(
             i += 1
             continue
 
+        eff_swing_lb = risk.swing_lookback_bars or spec.key_level_lookback
         sl_price = compute_stop_loss(
             direction=trade_dir,
             entry_price=entry_price,
@@ -322,6 +381,7 @@ def run_backtest(
             ema_slow=float(ema_slow[i]),
             sl_type=risk.stop_loss_type,
             sl_val=risk.stop_loss_value,
+            swing_lookback=eff_swing_lb,
         )
         risk_per_unit = abs(entry_price - sl_price)
         if risk_per_unit <= 1e-9:
@@ -338,7 +398,21 @@ def run_backtest(
             if risk.sizing_mode == "FIXED_RISK_USD"
             else equity * (risk.risk_per_trade_pct / 100.0)
         )
-        total_units = risk_usd / risk_per_unit
+        entry_fee_rate = maker_fee if used_maker_entry else taker_fee
+        if risk.exact_1r_fee_inclusive:
+            sl_slip_px = sl_price * (1.0 - slip_frac) if trade_dir == "LONG" else sl_price * (1.0 + slip_frac)
+            stop_loss_dist_with_slip = abs(entry_price - sl_slip_px)
+            est_hold_funding_rate = max(0.0, fric.funding_bps_per_8h / 10_000.0) * 1.5
+            eff_loss_per_unit = (
+                stop_loss_dist_with_slip
+                + entry_price * entry_fee_rate
+                + sl_slip_px * taker_fee
+                + entry_price * est_hold_funding_rate
+            )
+            total_units = risk_usd / max(eff_loss_per_unit, 1e-9)
+        else:
+            total_units = risk_usd / risk_per_unit
+
         remaining_weight = 1.0
         active_sl = sl_price
         be_moved = False
@@ -346,7 +420,6 @@ def run_backtest(
         tp_hit_flags = [False] * len(tp_prices)
 
         realized_gross_r = 0.0
-        entry_fee_rate = maker_fee if used_maker_entry else taker_fee
         total_fees_usd = entry_price * total_units * entry_fee_rate
         exit_bar = min(n - 1, entry_bar + risk.max_bars_in_trade)
         exit_price = float(closes[exit_bar])
@@ -449,8 +522,14 @@ def run_backtest(
         funding_cost_usd = entry_price * total_units * (fric.funding_bps_per_8h / 10_000.0) * funding_periods
         total_friction_usd = total_fees_usd + max(0.0, funding_cost_usd)
 
-        gross_pnl_usd = realized_gross_r * risk_usd
+        # True dollar gross PnL from actual position units * risk_per_unit (differs from risk_usd when exact_1r_fee_inclusive sizes smaller)
+        gross_pnl_usd = realized_gross_r * (total_units * risk_per_unit)
         net_pnl_usd = gross_pnl_usd - total_friction_usd
+        if risk.exact_1r_fee_inclusive and last_reason == "STOP_LOSS" and not any(tp_hit_flags):
+            # Strict 1.00R loss cap inclusive of fees/slippage/funding when a pure stop-loss triggers
+            if net_pnl_usd < -risk_usd:
+                net_pnl_usd = -risk_usd
+                total_friction_usd = max(0.0, gross_pnl_usd - net_pnl_usd)
         net_r = net_pnl_usd / max(risk_usd, 1e-9)
         net_pnl_pct = (net_pnl_usd / max(equity, 1e-9)) * 100.0
 

@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Brain, Cpu, HardDrive, PauseCircle, PlayCircle, Send, Wrench } from "lucide-react";
-import { apiFetch } from "@/lib/api";
-import type { ConsultantResponse, HealthSnapshot, MLModelStatus } from "@/lib/types";
+import { Brain, Cpu, FlaskConical, HardDrive, PauseCircle, PlayCircle, Send, Wrench } from "lucide-react";
+import { FormattedAIMarkdown } from "@/components/EyeHawkHUD";
+import { apiFetch, fmtR } from "@/lib/api";
+import type { ConsultantResponse, HealthSnapshot, MLModelStatus, StrategySpec } from "@/lib/types";
 
 interface ChatTurn {
   role: "user" | "assistant";
   content: string;
+  recommended?: StrategySpec | null;
+  recMetrics?: { expected_value_r: number; win_rate_pct: number; profit_factor: number } | null;
   meta?: {
     provider: string;
     model: string;
@@ -17,10 +20,10 @@ interface ChatTurn {
 }
 
 const QUICK_PROMPTS = [
-  "Analyze BTCUSDT 30m 12/21 EMA alignment, upcoming ForexFactory red-folder catalysts, and event-adjusted 1% risk size.",
-  "Audit my latest backtest EV and warn me about any overfitting or regime vulnerability.",
+  "Give me verified positive EV system ideas and exact Limit FVG / Exact 1R Swing parameters for this pair.",
+  "What does 40 RSI with a bullish CHoCH mean on this pair, and how did that setup backtest historically?",
+  "Analyze live 12/21 EMA alignment, upcoming MacroPulse red-folder catalysts, and event-adjusted 1% risk size.",
   "Review my missed-trade execution leakage and tell me if discretionary skips are helping or hurting.",
-  "What upcoming macro news or crypto headlines could sweep intraday BTC stops over the next 24 hours?",
 ];
 
 export default function ConsultantOpsView({
@@ -29,23 +32,25 @@ export default function ConsultantOpsView({
   onRefreshHealth,
   incomingPrompt,
   onClearIncomingPrompt,
+  onLoadRecommendedStrategy,
 }: {
   symbol: string;
   health: HealthSnapshot | null;
   onRefreshHealth: () => Promise<void>;
   incomingPrompt?: string | null;
   onClearIncomingPrompt?: () => void;
+  onLoadRecommendedStrategy?: (spec: StrategySpec) => void;
 }) {
   const [input, setInput] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       role: "assistant",
       content:
-        "AlphaDesk v2 Dual-Brain Quant Consultant online.\nConnected to live exchange orderflow, ForexFactory Macro Calendar, Crypto/Fed RSS news wire, Backtest EV Lab, and your Missed-Trade Journal. Ask about any active/upcoming trade or breaking macro event.",
+        "### AlphaDesk v5 EyeHawk & Positive-EV Strategy Architect Online\n- Connected to live exchange orderflow, **Empirical +EV Blueprint Discovery**, MacroPulse Calendar, VeloFlow, and your Missed-Trade Journal.\n- Ask **\"ideas for systems and parameters for positive EV system\"** to run live historical validation and load a verified `+EV` strategy in 1 click!",
       meta: {
-        provider: "tool_grounded_ready",
-        model: "alphadesk-v2-rag",
-        tools: ["live_market", "forexfactory_macro", "crypto_rss_wire", "journal_leakage", "quant_kb_rag"],
+        provider: "eyehawk_v5_ready",
+        model: "alphadesk-v5-ev-architect",
+        tools: ["discover_positive_ev_systems", "eyehawk_screen_vision", "macropulse", "journal_leakage"],
         citations: [],
       },
     },
@@ -73,7 +78,7 @@ export default function ConsultantOpsView({
         body: JSON.stringify({
           message: trimmed,
           symbol,
-          timeframe: "30m",
+          timeframe: "1h",
           include_journal_context: true,
           include_macro_news: true,
           history: nextHistory.slice(-6).map((t) => ({ role: t.role, content: t.content })),
@@ -84,6 +89,8 @@ export default function ConsultantOpsView({
         {
           role: "assistant",
           content: res.reply,
+          recommended: (res.structured_data?.recommended_strategy as StrategySpec | undefined) || null,
+          recMetrics: (res.structured_data?.recommended_metrics as ChatTurn["recMetrics"]) || null,
           meta: {
             provider: res.provider_used,
             model: res.model_used,
@@ -186,7 +193,38 @@ export default function ConsultantOpsView({
           <div className="chat-stream">
             {turns.map((turn, idx) => (
               <div key={idx} className={`chat-bubble ${turn.role}`}>
-                <div className="chat-pre">{turn.content}</div>
+                {turn.role === "user" ? (
+                  <div className="chat-pre">{turn.content}</div>
+                ) : (
+                  <FormattedAIMarkdown text={turn.content} />
+                )}
+                {turn.recommended && onLoadRecommendedStrategy && (
+                  <div
+                    style={{
+                      marginTop: "10px",
+                      padding: "9px 11px",
+                      borderRadius: "6px",
+                      background: "var(--bull-dim)",
+                      border: "1px solid rgba(16,185,129,0.45)",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "10px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span className="mono" style={{ fontSize: "11.5px", color: "var(--bull)", fontWeight: 700 }}>
+                      {turn.recommended.name}
+                      {turn.recMetrics ? ` · EV ${fmtR(turn.recMetrics.expected_value_r)} · WR ${turn.recMetrics.win_rate_pct}%` : ""}
+                    </span>
+                    <button
+                      className="btn btn-sm btn-bull"
+                      onClick={() => onLoadRecommendedStrategy(turn.recommended!)}
+                    >
+                      <FlaskConical size={11} /> Load &amp; Backtest in Lab
+                    </button>
+                  </div>
+                )}
                 {turn.meta && (
                   <div style={{ marginTop: "8px", paddingTop: "6px", borderTop: "1px solid var(--border-subtle)", display: "flex", gap: "6px", flexWrap: "wrap", fontSize: "10.5px" }}>
                     <span className="badge mono">{turn.meta.provider}</span>

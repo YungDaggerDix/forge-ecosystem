@@ -12,6 +12,7 @@ import {
   Layers,
   Pin,
   PinOff,
+  PlayCircle,
   Plus,
   Radar,
   SlidersHorizontal,
@@ -27,15 +28,24 @@ export interface WorkspaceTab {
 }
 
 const DESK_CATALOG: { kind: DeskKind; label: string; short: string; shortcut: string; icon: React.ReactNode }[] = [
-  { kind: "watchlist", label: "Watchlist & Chart", short: "Chart Desk", shortcut: "Alt+1", icon: <CandlestickChart size={13} /> },
-  { kind: "backtest", label: "Advanced Backtest Lab", short: "Backtest Lab", shortcut: "Alt+2", icon: <FlaskConical size={13} /> },
-  { kind: "builder", label: "System Builder & Vault", short: "System Vault", shortcut: "Alt+3", icon: <Layers size={13} /> },
-  { kind: "screener", label: "Multi-TF Market Screener", short: "Screener", shortcut: "Alt+4", icon: <SlidersHorizontal size={13} /> },
-  { kind: "macro", label: "ForexFactory & Trade Estimator", short: "Macro & News", shortcut: "Alt+5", icon: <Globe2 size={13} /> },
-  { kind: "scanner", label: "Live Trigger Radar", short: "Trigger Radar", shortcut: "Alt+6", icon: <Radar size={13} /> },
-  { kind: "journal", label: "Missed-Trade Journal", short: "Journal", shortcut: "Alt+7", icon: <BookOpenCheck size={13} /> },
-  { kind: "consultant", label: "AI Consultant & GPU Ops", short: "AI & 5060Ti", shortcut: "Alt+8", icon: <Brain size={13} /> },
+  { kind: "watchlist", label: "Watchlist & Chart", short: "Chart", shortcut: "Alt+1", icon: <CandlestickChart size={13} /> },
+  { kind: "veloflow", label: "VeloFlow & 2D LiqMap", short: "Velo & Liq", shortcut: "Alt+2", icon: <Activity size={13} /> },
+  { kind: "backtest", label: "Advanced Backtest Lab", short: "Backtest", shortcut: "Alt+3", icon: <FlaskConical size={13} /> },
+  { kind: "builder", label: "System Builder & Vault", short: "Vault", shortcut: "Alt+4", icon: <Layers size={13} /> },
+  { kind: "screener", label: "Screener & DerivPulse", short: "Screener", shortcut: "Alt+5", icon: <SlidersHorizontal size={13} /> },
+  { kind: "macro", label: "MacroPulse & Trade Estimator", short: "Macro", shortcut: "Alt+6", icon: <Globe2 size={13} /> },
+  { kind: "scanner", label: "Trigger Radar & SignalRelay", short: "Radar", shortcut: "Alt+7", icon: <Radar size={13} /> },
+  { kind: "journal", label: "Journal, Sync & EdgeStats", short: "Journal", shortcut: "Alt+8", icon: <BookOpenCheck size={13} /> },
+  { kind: "consultant", label: "AI Consultant & GPU Ops", short: "AI & GPU", shortcut: "Alt+9", icon: <Brain size={13} /> },
+  { kind: "replay", label: "ChartForge Bar Replay", short: "Replay", shortcut: "Alt+0", icon: <PlayCircle size={13} /> },
 ];
+
+function compactTitle(title: string, max = 26) {
+  if (title.length <= max) return title;
+  const cut = title.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return `${sp > 10 ? cut.slice(0, sp) : cut}…`;
+}
 
 export function deskIcon(kind: DeskKind) {
   return DESK_CATALOG.find((d) => d.kind === kind)?.icon ?? <CandlestickChart size={13} />;
@@ -89,8 +99,8 @@ export default function AlienTopDock({
       } else if (e.key === "Escape") {
         setPaletteOpen(false);
         setShowAddMenu(false);
-      } else if (e.altKey && e.key >= "1" && e.key <= "8") {
-        const idx = Number(e.key) - 1;
+      } else if (e.altKey && e.key >= "0" && e.key <= "9") {
+        const idx = e.key === "0" ? 9 : Number(e.key) - 1;
         if (tabs[idx]) {
           e.preventDefault();
           onSelectTab(tabs[idx].id);
@@ -136,8 +146,8 @@ export default function AlienTopDock({
               <span className="dock-filament-line" />
               <span>HOVER TOP EDGE FOR DOCK · CTRL+K</span>
               {nextEv && (
-                <span className="text-bear">
-                  {nextEv.country} {nextEv.title.slice(0, 22)} {formatEta(nextEv.minutes_until)}
+                <span className="text-bear" title={`${nextEv.country} ${nextEv.title}`}>
+                  {nextEv.country} {compactTitle(nextEv.title, 24)} {formatEta(nextEv.minutes_until)}
                 </span>
               )}
             </span>
@@ -151,16 +161,19 @@ export default function AlienTopDock({
               <div className="alien-emblem">AQ</div>
               <div>
                 <div className="brand-name">AlphaDesk Quant</div>
-                <div className="brand-ver mono">Forge Sys-03 v2 · Obsidian HUD</div>
+                <div className="brand-ver mono">Forge Sys-03 v5 · EyeHawk HUD</div>
               </div>
             </div>
 
             <div className="telemetry-strip mono">
               {nextEv && (
-                <span className={`telemetry-chip ${nextEv.impact === "HIGH" ? "red-alert" : ""}`}>
+                <span
+                  className={`telemetry-chip ${nextEv.impact === "HIGH" ? "red-alert" : ""}`}
+                  title={`${nextEv.country} ${nextEv.title}`}
+                >
                   <span>{nextEv.impact === "HIGH" ? "RED" : "MACRO"}:</span>
                   <strong>
-                    {nextEv.country} {nextEv.title.slice(0, 20)} ({formatEta(nextEv.minutes_until)})
+                    {nextEv.country} {compactTitle(nextEv.title, 24)} ({formatEta(nextEv.minutes_until)})
                   </strong>
                 </span>
               )}
@@ -348,7 +361,7 @@ export default function AlienTopDock({
             </nav>
 
             <span className="mono text-muted dock-shortcut-hint">
-              5060 Ti 16GB READY · ALT+1..6
+              5060 Ti 16GB READY · ALT+1..9
             </span>
           </div>
         </header>

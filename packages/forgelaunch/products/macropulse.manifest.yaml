@@ -1,0 +1,47 @@
+slug: macropulse
+name: MacroPulse Calendar & Reaction API
+tagline: Clean-Room Sovereign ForexFactory Alternative with Zero-Lookahead Crypto Volatility Matrices
+category: Macro & Economic Data
+status: LIVE
+live_url: https://alphadesk-quant-547694679981.europe-west2.run.app/desk/macro
+repo_path: systems/03-alphadesk/backend/app/macropulse
+local_hardware_target: CPU-lightweight ($0/mo free public feeds + deterministic US macro schedule)
+highlights:
+  - "1:1 ForexFactory visual literacy — Red/Orange/Yellow/Grey impact folders & Green/Red Actual vs Forecast"
+  - Automatic inverse-indicator sign flip (lower Unemployment Rate or Jobless Claims = bullish Green BEAT)
+  - SAST (Africa/Johannesburg), UTC, and New York IANA DST-safe timezone toggle + .ICS calendar feed
+  - Historical BTC/ETH +1h, +4h, +24h post-release reaction matrix & 1h volatility expansion multiple
+tiers:
+  - id: free
+    name: Trader Calendar
+    price_zar: 0
+    price_usd: 0
+    billing_period: forever
+    badge: FREE FOREVER
+    features:
+      - Weekly economic calendar with SAST / UTC / NY timezone conversion
+      - Impact & currency filters + Global Sydney/Tokyo/London/NY session clock
+      - RFC 5545 .ICS export for Google, Apple & Outlook calendars
+  - id: pro
+    name: Macro Quant
+    price_zar: 149
+    price_usd: 9
+    billing_period: monthly
+    badge: QUANT WEDGE
+    highlighted: true
+    features:
+      - 365-day BTC/ETH/SOL post-release volatility & directional hit-rate matrix
+      - Historical Surprise Z-Score normalization across 60 prior prints
+      - T-15m Red-Folder stop-sweep warnings inside Trade Outcome Estimator
+  - id: elite
+    name: Algo Feed API
+    price_zar: 449
+    price_usd: 29
+    billing_period: monthly
+    badge: JSON API
+    features:
+      - Programmatic JSON REST access for bots & EAs to pause trading around FOMC/CPI/NFP
+      - Webhook push notifications at T-15m and print release
+faqs:
+  - q: What happens if upstream calendar mirrors rate-limit with HTTP 429?
+    a: MacroPulse uses a stampede-proof async lock, disk cache, and a deterministic US recurring release engine (NFP, CPI, FOMC, Core PCE, Jobless Claims) so your terminal never goes blind.

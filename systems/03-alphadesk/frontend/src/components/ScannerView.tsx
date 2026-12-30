@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bell, CheckCircle2, Clock, Radar, Save, ShieldAlert } from "lucide-react";
 import DirectionalRatioBar from "@/components/DirectionalRatioBar";
+import SignalRelayPanel from "@/components/SignalRelayPanel";
 import { apiFetch, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
 import type { RadarRow, SkipReason, StrategySpec, TradeSetupAlert, TraderProfile, TradeStatus } from "@/lib/types";
 
@@ -380,6 +381,8 @@ export default function ScannerView({
           </div>
         )}
       </section>
+
+      <SignalRelayPanel />
     </>
   );
 }

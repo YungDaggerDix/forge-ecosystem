@@ -292,6 +292,7 @@ class MacroNewsAggregator:
         self._macro_lock = asyncio.Lock()
         self._news_lock = asyncio.Lock()
         self._macro_cache: list[MacroCalendarEvent] = []
+        self._macro_raw: list[dict[str, Any]] = []
         self._macro_fetched_at: float = 0.0
         self._macro_429_until: float = 0.0
         self._news_cache: list[CryptoNewsItem] = []
@@ -307,8 +308,34 @@ class MacroNewsAggregator:
             raw = json.loads(self._cache_file.read_text(encoding="utf-8"))
             if isinstance(raw, list) and raw:
                 self._macro_cache = parse_forexfactory_json(raw)
+                self._macro_raw = raw
         except Exception:
             pass
+
+    async def get_raw_calendar_items(self, force_refresh: bool = False) -> tuple[list[dict[str, Any]], str]:
+        """Raw weekly items (incl. `actual` when published) for MacroPulse; sovereign schedule fallback."""
+        await self.get_macro_calendar(force_refresh=force_refresh)
+        if self._macro_raw:
+            return list(self._macro_raw), "ForexFactory weekly export"
+        from datetime import timedelta
+
+        from app.macropulse.engine import recurring_us_schedule
+
+        today = datetime.now(timezone.utc).date()
+        sched = recurring_us_schedule(today - timedelta(days=1), today + timedelta(days=8))
+        raw = [
+            {
+                "title": r["title"],
+                "country": r["country"],
+                "impact": r["impact"],
+                "date": datetime.fromtimestamp(r["ts_ms"] / 1000, tz=timezone.utc).isoformat(),
+                "forecast": "",
+                "previous": "",
+                "_source": "MacroPulse sovereign schedule",
+            }
+            for r in sched
+        ]
+        return raw, "MacroPulse sovereign schedule"
 
     def _save_disk_cache(self, raw_items: list[dict[str, Any]]) -> None:
         import json
@@ -349,6 +376,7 @@ class MacroNewsAggregator:
                             continue
                 if raw_all:
                     self._macro_cache = parse_forexfactory_json(raw_all)
+                    self._macro_raw = raw_all
                     self._macro_fetched_at = now_mono
                     self._save_disk_cache(raw_all)
 

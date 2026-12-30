@@ -15,6 +15,7 @@ import {
   Wand2,
 } from "lucide-react";
 import EquityChart from "@/components/EquityChart";
+import TermTip from "@/components/TermTip";
 import { apiFetch, fmtPct, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
 import type {
   BacktestReport,
@@ -25,6 +26,16 @@ import type {
   StrategySpec,
   Timeframe,
 } from "@/lib/types";
+
+interface EVTemplateItem {
+  strategy: StrategySpec;
+  window_days: number;
+  total_trades: number;
+  expected_value_r: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  ev_grade: string;
+}
 
 const CONDITION_CATALOG: { kind: string; label: string; defaultParams: Record<string, number | string> }[] = [
   { kind: "KEY_LEVEL_TOUCH", label: "Key Level Touch / Sweep Zone", defaultParams: { lookback: 18, tolerance_atr: 0.65 } },
@@ -68,8 +79,11 @@ export default function BacktestLabView({
   onPromotedToVault,
 }: BacktestLabViewProps) {
   const [presets, setPresets] = useState<StrategySpec[]>([]);
+  const [evTemplates, setEvTemplates] = useState<EVTemplateItem[]>([]);
+  const [loadingEvTemplates, setLoadingEvTemplates] = useState(false);
+  const [tpDraft, setTpDraft] = useState<string>("1.5, 2.5, 4.0");
   const [prompt, setPrompt] = useState(
-    "4h trend reversal once key level is reached/liquidity swept, then breaking opposite side market structure and retesting 12/21ema"
+    "4h trend reversal once key level is reached/liquidity swept, then breaking opposite side market structure with limit fill on FVG retest and exact 1R swing stop"
   );
   const [activeSpec, setActiveSpec] = useState<StrategySpec | null>(null);
   const [compilerNotes, setCompilerNotes] = useState<string[]>([]);
@@ -78,7 +92,7 @@ export default function BacktestLabView({
   const [runMode, setRunMode] = useState<RunMode>("SINGLE");
   const [symbol, setSymbol] = useState(defaultSymbol || "BTCUSDT");
   const [portfolioSymbols, setPortfolioSymbols] = useState("BTCUSDT, ETHUSDT, SOLUSDT");
-  const [days, setDays] = useState(180);
+  const [days, setDays] = useState(365);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [capital, setCapital] = useState(10000);
@@ -109,12 +123,21 @@ export default function BacktestLabView({
   }, [defaultSymbol]);
 
   useEffect(() => {
+    setLoadingEvTemplates(true);
+    apiFetch<{ templates: EVTemplateItem[] }>(`/api/strategies/positive-ev-templates?symbol=${encodeURIComponent(symbol)}`)
+      .then((res) => setEvTemplates(res.templates || []))
+      .catch(() => {})
+      .finally(() => setLoadingEvTemplates(false));
+  }, [symbol]);
+
+  useEffect(() => {
     apiFetch<{ strategies: StrategySpec[] }>("/api/strategies")
       .then((res) => {
         setPresets(res.strategies);
         if (res.strategies.length > 0 && !activeSpec && !incomingSpec) {
           const first = res.strategies[0];
           setActiveSpec(first);
+          setTpDraft(first.risk_model.take_profit_rr.join(", "));
           if (first.natural_language_prompt) setPrompt(first.natural_language_prompt);
           if (first.execution_timeframe === "4h") setDays(365);
         }
@@ -125,10 +148,11 @@ export default function BacktestLabView({
   useEffect(() => {
     if (incomingSpec) {
       setActiveSpec(incomingSpec);
+      setTpDraft(incomingSpec.risk_model.take_profit_rr.join(", "));
       if (incomingSpec.natural_language_prompt) setPrompt(incomingSpec.natural_language_prompt);
       if (incomingSpec.symbols?.length) setSymbol(incomingSpec.symbols[0]);
       setDays(incomingSpec.execution_timeframe === "4h" ? 365 : incomingSpec.execution_timeframe === "1d" ? 730 : 180);
-      setCompilerNotes([`Loaded "${incomingSpec.name}" from System Builder Vault.`]);
+      setCompilerNotes([`Loaded "${incomingSpec.name}" into Backtest Lab.`]);
       onClearIncomingSpec?.();
     }
   }, [incomingSpec, onClearIncomingSpec]);
@@ -148,6 +172,7 @@ export default function BacktestLabView({
         body: JSON.stringify({ prompt, default_symbol: symbol }),
       });
       setActiveSpec(res.strategy);
+      setTpDraft(res.strategy.risk_model.take_profit_rr.join(", "));
       setCompilerNotes(res.audit_notes);
       setCompilerUsed(res.compiler_used);
       if (res.recommended_days) setDays(res.recommended_days);
@@ -365,6 +390,56 @@ export default function BacktestLabView({
       </div>
 
       {error && <div className="alert-banner">{error}</div>}
+
+      {/* Empirically Verified Positive-EV (+EV) Blueprint Templates */}
+      <section className="panel" style={{ borderColor: "rgba(16, 185, 129, 0.35)" }}>
+        <div className="panel-header" style={{ flexWrap: "wrap", gap: "8px" }}>
+          <span className="panel-title" style={{ color: "var(--bull)" }}>
+            <Sparkles size={14} /> Verified Positive-EV (+EV) Blueprints on {symbol} (Maker Limit + Exact 1.00R Swing SL)
+          </span>
+          <span className="badge bull mono">
+            {loadingEvTemplates ? "VERIFYING ON LAKEHOUSE..." : `${evTemplates.length} HISTORICAL BLUEPRINTS RANKED`}
+          </span>
+        </div>
+        <div className="panel-body">
+          <div className="ev-template-grid">
+            {evTemplates.slice(0, 4).map((tpl) => (
+              <div key={tpl.strategy.strategy_id} className="ev-template-card">
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "6px" }}>
+                    <strong style={{ fontSize: "12.5px", color: "var(--text-primary)", lineHeight: 1.3 }}>
+                      {tpl.strategy.name}
+                    </strong>
+                    <span className={`badge mono ${tpl.expected_value_r > 0 ? "bull" : "amber"}`}>
+                      {fmtR(tpl.expected_value_r)} EV
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginTop: "6px" }}>
+                    <span className="badge cyan mono">{tpl.strategy.execution_timeframe}/{tpl.strategy.htf_timeframe}</span>
+                    <span className="badge violet mono">{tpl.strategy.entry_order_type.replace("LIMIT_", "LIM ")}</span>
+                    <span className="badge mono">WR {tpl.win_rate_pct}% · PF {tpl.profit_factor}</span>
+                  </div>
+                </div>
+                <button
+                  id={`btn-load-ev-${tpl.strategy.strategy_id}`}
+                  className="btn btn-sm btn-bull"
+                  onClick={() => {
+                    setActiveSpec(tpl.strategy);
+                    setTpDraft(tpl.strategy.risk_model.take_profit_rr.join(", "));
+                    setDays(tpl.window_days);
+                    if (tpl.strategy.natural_language_prompt) setPrompt(tpl.strategy.natural_language_prompt);
+                    setCompilerNotes([
+                      `Loaded Verified +EV Blueprint "${tpl.strategy.name}" (${tpl.window_days}d: EV ${fmtR(tpl.expected_value_r)}, Win Rate ${tpl.win_rate_pct}%, PF ${tpl.profit_factor}, ${tpl.total_trades} trades). Click Run Causal Backtest!`,
+                    ]);
+                  }}
+                >
+                  <Play size={11} /> Load +EV Blueprint ({tpl.total_trades}t)
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* Top Row: Natural Language Compiler + Visual AND/OR Multi-Criteria Builder */}
       <div className="split-2col">
@@ -637,7 +712,9 @@ export default function BacktestLabView({
                   </select>
                 </div>
                 <div className="field-group">
-                  <label className="field-label">Order Execution</label>
+                  <label className="field-label">
+                    <TermTip term="fvg" label="Order Execution" />
+                  </label>
                   <select
                     id="select-entry-order"
                     className="select mono"
@@ -649,19 +726,24 @@ export default function BacktestLabView({
                       })
                     }
                   >
-                    <option value="MARKET_NEXT_OPEN">Market Next Open</option>
-                    <option value="LIMIT_PULLBACK_EMA">Limit Pullback EMA</option>
-                    <option value="LIMIT_ATR_OFFSET">Limit ATR Offset</option>
-                    <option value="STOP_BREAKOUT">Stop Breakout</option>
+                    <option value="LIMIT_FVG_RETEST">Limit FVG 50% Retest (Maker)</option>
+                    <option value="LIMIT_SWING_RETEST">Limit Swing Retest (Maker)</option>
+                    <option value="LIMIT_PULLBACK_EMA">Limit Pullback EMA (Maker)</option>
+                    <option value="MARKET_NEXT_OPEN">Market Next Open (Taker)</option>
+                    <option value="LIMIT_ATR_OFFSET">Limit ATR Offset (Maker)</option>
+                    <option value="STOP_BREAKOUT">Stop Breakout (Taker)</option>
                   </select>
                 </div>
               </div>
 
-              {/* Stop Loss, Trailing Stop & Circuit Breaker */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(115px, 1fr))", gap: "8px" }}>
+              {/* Stop Loss, Relevant Swing Lookback, Trailing Stop & Circuit Breaker */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))", gap: "8px" }}>
                 <div className="field-group">
-                  <label className="field-label">Stop Loss Type</label>
+                  <label className="field-label">
+                    <TermTip term="relevant_swing" label="Stop Loss Type" />
+                  </label>
                   <select
+                    id="select-sl-type"
                     className="select mono"
                     value={activeSpec.risk_model.stop_loss_type}
                     onChange={(e) =>
@@ -674,14 +756,36 @@ export default function BacktestLabView({
                       })
                     }
                   >
-                    <option value="SWING_STRUCTURE">Swing Structure</option>
+                    <option value="RELEVANT_SWING_LEVEL">Relevant Swing Level (1R)</option>
+                    <option value="SWING_STRUCTURE">Swing Structure + ATR</option>
                     <option value="ATR_MULTIPLE">ATR Multiple</option>
                     <option value="EMA_INVALIDATION">EMA Invalidation</option>
                     <option value="FIXED_PCT">Fixed %</option>
                   </select>
                 </div>
                 <div className="field-group">
-                  <label className="field-label">SL Value / Mult</label>
+                  <label className="field-label">
+                    <TermTip term="lookback" label="Swing Lookback" />
+                  </label>
+                  <input
+                    type="number"
+                    min={3}
+                    max={120}
+                    className="input mono"
+                    value={activeSpec.risk_model.swing_lookback_bars ?? 14}
+                    onChange={(e) =>
+                      setActiveSpec({
+                        ...activeSpec,
+                        risk_model: {
+                          ...activeSpec.risk_model,
+                          swing_lookback_bars: Math.max(3, Number(e.target.value) || 14),
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label">SL Pad / Mult</label>
                   <input
                     type="number"
                     step="0.1"
@@ -690,7 +794,7 @@ export default function BacktestLabView({
                     onChange={(e) =>
                       setActiveSpec({
                         ...activeSpec,
-                        risk_model: { ...activeSpec.risk_model, stop_loss_value: Number(e.target.value) || 1.5 },
+                        risk_model: { ...activeSpec.risk_model, stop_loss_value: Number(e.target.value) || 1.25 },
                       })
                     }
                   />
@@ -712,9 +816,9 @@ export default function BacktestLabView({
                     }
                   >
                     <option value="NONE">None (Fixed/BE)</option>
+                    <option value="SWING_TRAIL">5-Bar Swing Trail</option>
                     <option value="ATR_TRAIL">ATR Trail</option>
                     <option value="EMA_TRAIL">Fast EMA Trail</option>
-                    <option value="SWING_TRAIL">5-Bar Swing Trail</option>
                   </select>
                 </div>
                 <div className="field-group">
@@ -738,8 +842,44 @@ export default function BacktestLabView({
                 </div>
               </div>
 
-              {/* Sizing, TP Ladder & Realistic Exchange Friction */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(105px, 1fr))", gap: "8px" }}>
+              {/* Exact 1.00R Fee-Inclusive Toggle Banner */}
+              <div
+                style={{
+                  padding: "7px 10px",
+                  borderRadius: "var(--radius-sm)",
+                  background: (activeSpec.risk_model.exact_1r_fee_inclusive ?? true) ? "var(--bull-dim)" : "var(--bg-inset)",
+                  border: "1px solid rgba(16, 185, 129, 0.35)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <span style={{ fontSize: "12px" }}>
+                  <TermTip term="exact_1r" label="Exact 1.00R Fee-Inclusive Stop Loss Sizing" /> — prevents{" "}
+                  <code className="mono">-1.4R</code> fee/slippage bleed on tight stops
+                </span>
+                <button
+                  id="btn-toggle-exact-1r"
+                  type="button"
+                  className={`btn btn-sm mono ${(activeSpec.risk_model.exact_1r_fee_inclusive ?? true) ? "btn-bull" : ""}`}
+                  onClick={() =>
+                    setActiveSpec({
+                      ...activeSpec,
+                      risk_model: {
+                        ...activeSpec.risk_model,
+                        exact_1r_fee_inclusive: !(activeSpec.risk_model.exact_1r_fee_inclusive ?? true),
+                      },
+                    })
+                  }
+                >
+                  {(activeSpec.risk_model.exact_1r_fee_inclusive ?? true) ? "EXACT 1.00R: ON" : "EXACT 1.00R: OFF"}
+                </button>
+              </div>
+
+              {/* Sizing, Decimal-Safe TP Ladder & Realistic Exchange Friction */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))", gap: "8px" }}>
                 <div className="field-group">
                   <label className="field-label">Risk / Trade (%)</label>
                   <input
@@ -755,15 +895,26 @@ export default function BacktestLabView({
                     }
                   />
                 </div>
-                <div className="field-group">
-                  <label className="field-label">TP1 / TP2 / TP3 (R)</label>
+                <div className="field-group" style={{ gridColumn: "span 2" }}>
+                  <label className="field-label">
+                    TP1 / TP2 / TP3 Targets in R (e.g. 1.2, 2.5, 4.0)
+                  </label>
                   <input
+                    id="input-tp-ladder"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="1.2, 2.5, 4.0"
                     className="input mono"
-                    value={activeSpec.risk_model.take_profit_rr.join(", ")}
+                    value={tpDraft}
                     onChange={(e) => {
-                      const arr = e.target.value.split(",").map((v) => Number(v.trim())).filter((n) => n > 0);
+                      const raw = e.target.value;
+                      setTpDraft(raw);
+                      const arr = raw
+                        .split(/[,;/\s]+/)
+                        .map((v) => Number(v.trim()))
+                        .filter((n) => Number.isFinite(n) && n > 0);
                       if (arr.length >= 1) {
-                        const w = arr.map((_, i) => Number((1 / arr.length).toFixed(2)));
+                        const w = arr.map(() => Number((1 / arr.length).toFixed(2)));
                         w[w.length - 1] = Number((1 - w.slice(0, -1).reduce((a, b) => a + b, 0)).toFixed(2));
                         setActiveSpec({
                           ...activeSpec,
@@ -774,19 +925,35 @@ export default function BacktestLabView({
                   />
                 </div>
                 <div className="field-group">
-                  <label className="field-label">Taker Fee (bps)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    className="input mono"
-                    value={activeSpec.friction.taker_fee_bps}
-                    onChange={(e) =>
-                      setActiveSpec({
-                        ...activeSpec,
-                        friction: { ...activeSpec.friction, taker_fee_bps: Number(e.target.value) || 0 },
-                      })
-                    }
-                  />
+                  <label className="field-label">Taker / Maker (bps)</label>
+                  <div style={{ display: "flex", gap: "4px" }}>
+                    <input
+                      aria-label="Taker fee bps"
+                      type="number"
+                      step="0.5"
+                      className="input mono"
+                      value={activeSpec.friction.taker_fee_bps}
+                      onChange={(e) =>
+                        setActiveSpec({
+                          ...activeSpec,
+                          friction: { ...activeSpec.friction, taker_fee_bps: Number(e.target.value) || 0 },
+                        })
+                      }
+                    />
+                    <input
+                      aria-label="Maker fee bps"
+                      type="number"
+                      step="0.5"
+                      className="input mono"
+                      value={activeSpec.friction.maker_fee_bps}
+                      onChange={(e) =>
+                        setActiveSpec({
+                          ...activeSpec,
+                          friction: { ...activeSpec.friction, maker_fee_bps: Number(e.target.value) || 0 },
+                        })
+                      }
+                    />
+                  </div>
                 </div>
                 <div className="field-group">
                   <label className="field-label">Slippage (bps)</label>

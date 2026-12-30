@@ -112,8 +112,15 @@ class IndicatorCondition(BaseModel):
 
 
 class RiskModelSpec(BaseModel):
-    stop_loss_type: Literal["ATR_MULTIPLE", "SWING_STRUCTURE", "EMA_INVALIDATION", "FIXED_PCT"] = "SWING_STRUCTURE"
+    stop_loss_type: Literal[
+        "RELEVANT_SWING_LEVEL", "SWING_STRUCTURE", "ATR_MULTIPLE", "EMA_INVALIDATION", "FIXED_PCT"
+    ] = "RELEVANT_SWING_LEVEL"
     stop_loss_value: float = Field(default=1.5, gt=0)
+    swing_lookback_bars: int = Field(default=14, ge=2, le=150)
+    exact_1r_fee_inclusive: bool = Field(
+        default=True,
+        description="Size positions inclusive of fees/slippage so a full stop-loss exit equals exactly -1.00R net.",
+    )
     take_profit_rr: list[float] = Field(default_factory=lambda: [1.5, 2.5, 3.5])
     tp_weights: list[float] = Field(default_factory=lambda: [0.4, 0.35, 0.25])
     risk_per_trade_pct: float = Field(default=1.0, gt=0, le=10.0)
@@ -170,11 +177,16 @@ class StrategySpec(BaseModel):
     sequence_window_bars: int = Field(default=12, ge=2, le=96)
     strategy_archetype: str | None = None
     auto_fill_rationale: list[str] = Field(default_factory=list)
-    entry_order_type: Literal["MARKET_NEXT_OPEN", "LIMIT_PULLBACK_EMA", "LIMIT_ATR_OFFSET", "STOP_BREAKOUT"] = (
-        "MARKET_NEXT_OPEN"
-    )
+    entry_order_type: Literal[
+        "MARKET_NEXT_OPEN",
+        "LIMIT_FVG_RETEST",
+        "LIMIT_SWING_RETEST",
+        "LIMIT_PULLBACK_EMA",
+        "LIMIT_ATR_OFFSET",
+        "STOP_BREAKOUT",
+    ] = "MARKET_NEXT_OPEN"
     entry_limit_offset_atr: float = Field(default=0.25, ge=0.0, le=3.0)
-    entry_limit_expiry_bars: int = Field(default=4, ge=1, le=48)
+    entry_limit_expiry_bars: int = Field(default=6, ge=1, le=48)
     trend_filters: list[IndicatorCondition] = Field(default_factory=list)
     entry_triggers: list[IndicatorCondition] = Field(default_factory=list)
     key_level_lookback: int = Field(default=20, ge=5, le=200)
@@ -489,6 +501,7 @@ class ConsultantQueryRequest(BaseModel):
     include_journal_context: bool = True
     include_macro_news: bool = True
     history: list[dict[str, str]] = Field(default_factory=list)
+    eyehawk_screen_context: dict[str, Any] | None = None
 
 
 class ConsultantResponse(BaseModel):

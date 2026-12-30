@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { BarChart3, Link2, RefreshCw } from "lucide-react";
+import EdgeStatsPanel from "@/components/EdgeStatsPanel";
 import EquityChart from "@/components/EquityChart";
+import ExchangeSyncPanel from "@/components/ExchangeSyncPanel";
 import { apiFetch, fmtPrice, fmtR, fmtShortTime } from "@/lib/api";
 import type { ExecutionLeakageReport, SkipReason, TradeSetupAlert, TradeStatus } from "@/lib/types";
 
@@ -29,6 +31,7 @@ const STATUSES: TradeStatus[] = [
 ];
 
 export default function JournalView() {
+  const [subTab, setSubTab] = useState<"journal" | "edgestats" | "exchangesync">("journal");
   const [alerts, setAlerts] = useState<TradeSetupAlert[]>([]);
   const [leakage, setLeakage] = useState<ExecutionLeakageReport | null>(null);
   const [filter, setFilter] = useState<string>("ALL");
@@ -73,16 +76,47 @@ export default function JournalView() {
     <>
       <div className="page-header">
         <div>
-          <h1>Execution Accountability Journal &amp; Missed-Trade Audit</h1>
+          <h1>Accountability Journal, Exchange Auto-Sync &amp; EdgeStats Suite</h1>
           <p>
-            Track every alerted setup — Taken, Missed Trade, or Didn&apos;t Take — alongside simulated shadow outcomes to quantify execution leakage versus true strategy edge.
+            Sync trades directly from your exchange account (Hyperliquid keyless 0x, Bybit/Binance Read-Only API, or CSV), audit Missed-Trade shadow outcomes, and inspect EdgeStats Calendar PnL Heatmaps &amp; MAE/MFE.
           </p>
         </div>
-        <button id="btn-refresh-shadows" className="btn btn-primary" onClick={() => loadJournal(true)} disabled={refreshing}>
-          <RefreshCw size={13} /> {refreshing ? "Resolving Shadow Bars..." : "Refresh Live Shadow Outcomes"}
-        </button>
+        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+          <div className="seg-group">
+            <button
+              id="btn-subtab-journal"
+              className={`seg-btn ${subTab === "journal" ? "active" : ""}`}
+              onClick={() => setSubTab("journal")}
+            >
+              Shadow Journal ({alerts.length})
+            </button>
+            <button
+              id="btn-subtab-exchangesync"
+              className={`seg-btn ${subTab === "exchangesync" ? "active" : ""}`}
+              onClick={() => setSubTab("exchangesync")}
+            >
+              <Link2 size={11} /> Exchange Auto-Sync
+            </button>
+            <button
+              id="btn-subtab-edgestats"
+              className={`seg-btn ${subTab === "edgestats" ? "active" : ""}`}
+              onClick={() => setSubTab("edgestats")}
+            >
+              <BarChart3 size={11} /> EdgeStats &amp; Tear-Sheet
+            </button>
+          </div>
+          {subTab === "journal" && (
+            <button id="btn-refresh-shadows" className="btn btn-primary btn-sm" onClick={() => loadJournal(true)} disabled={refreshing}>
+              <RefreshCw size={13} /> {refreshing ? "Resolving..." : "Refresh Shadows"}
+            </button>
+          )}
+        </div>
       </div>
 
+      {subTab === "exchangesync" && <ExchangeSyncPanel onSynced={() => loadJournal(false)} />}
+      {subTab === "edgestats" && <EdgeStatsPanel />}
+      {subTab === "journal" && (
+      <>
       {leakage && (
         <>
           <div className="kpi-strip">
@@ -299,6 +333,8 @@ export default function JournalView() {
           </table>
         </div>
       </section>
+      </>
+      )}
     </>
   );
 }

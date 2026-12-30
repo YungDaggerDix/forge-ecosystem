@@ -51,13 +51,13 @@ from packages.shared_schemas.alphadesk import (
 
 
 app = FastAPI(
-    title="AlphaDesk Quant v3 API",
+    title="AlphaDesk Quant v5 API",
     description=(
-        "Free & Open-Source Institutional Crypto Quant Terminal: Bidirectional Causal Sequence Backtester, "
-        "System Builder Vault, Live Multi-Stage Trigger Radar, Multi-TF Screener, ForexFactory Macro & "
-        "Trade Outcome Estimator, Missed-Trade Journal & Dual-Brain AI Consultant."
+        "Free & Open-Source Institutional Crypto Quant Terminal: Empirical +EV Strategy Architect, Exact-1R "
+        "Fee-Inclusive Causal Backtester, VeloFlow Multi-Exchange Orderflow, 2D LiqMap Thermal Heatmap, "
+        "ExchangeSync Auto-Journal, MacroPulse, ChartForge Replay & EyeHawk Screen-Aware AI Co-Pilot."
     ),
-    version="0.3.0",
+    version="0.5.0",
 )
 
 app.add_middleware(
@@ -78,6 +78,12 @@ impact_estimator = TradeImpactEstimatorService(lakehouse, ml_brain, news_aggrega
 journal_service = JournalService(store, lakehouse)
 scanner = LiveSetupScanner(store, lakehouse, ml_brain)
 consultant = CryptoQuantConsultant(store, lakehouse, journal_service, ml_brain, mesh_router, news_aggregator=news_aggregator)
+
+from app.subsystems_router import build_subsystems_router  # noqa: E402
+from packages.forgelaunch.router import build_forgelaunch_router  # noqa: E402
+
+app.include_router(build_subsystems_router(store, lakehouse, news_aggregator))
+app.include_router(build_forgelaunch_router(settings.data_dir, mesh_router=mesh_router))
 
 
 class CompilePromptRequest(BaseModel):
@@ -122,7 +128,7 @@ async def health() -> dict[str, Any]:
     next_red = await news_aggregator.get_next_high_impact_event()
     return {
         "status": "ok",
-        "version": "0.3.0",
+        "version": "0.4.0",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "env": settings.env,
         "live_execution_enabled": settings.live_execution_enabled,
@@ -243,27 +249,56 @@ async def get_market_candles(
     days: int = Query(default=30, ge=3, le=365),
     limit: int = Query(default=400, ge=50, le=2000),
 ) -> dict[str, Any]:
+    from app.liqmap.engine import compute_2d_liquidity_heatmap
+    from app.strategy.indicators import (
+        compute_adx,
+        compute_bollinger_bands,
+        compute_macd,
+        compute_supertrend,
+        compute_vwap_daily,
+    )
+
     ltf_df, src = await lakehouse.ensure_ohlcv(symbol.upper(), timeframe, days=days, refresh_tail=True)
     htf_df, _ = await lakehouse.ensure_ohlcv(symbol.upper(), htf_timeframe, days=max(days, 45), refresh_tail=True)
 
     if ltf_df.height == 0:
         raise HTTPException(status_code=503, detail=f"No candles available for {symbol}")
 
+    ts_arr = ltf_df["timestamp"].to_numpy()
+    opens = ltf_df["open"].to_numpy()
     closes = ltf_df["close"].to_numpy()
     highs = ltf_df["high"].to_numpy()
     lows = ltf_df["low"].to_numpy()
+    vols = ltf_df["volume"].to_numpy()
+
     ema12 = compute_ema(closes, 12)
     ema21 = compute_ema(closes, 21)
+    ema50 = compute_ema(closes, 50)
+    ema200 = compute_ema(closes, 200)
+    bb_u, bb_m, bb_l, _ = compute_bollinger_bands(closes, 20, 2.0)
+    st_line, st_dir = compute_supertrend(highs, lows, closes, 10, 3.0)
+    vwap = compute_vwap_daily(ts_arr, highs, lows, closes, vols)
+    rsi14 = compute_rsi(closes, 14)
+    macd_line, macd_sig, macd_hist = compute_macd(closes, 12, 26, 9)
+    adx14 = compute_adx(highs, lows, closes, 14)
+
+    rng_arr = np.where((highs - lows) > 1e-12, highs - lows, 1.0)
+    clv = np.where((highs - lows) > 1e-12, ((closes - lows) - (highs - closes)) / rng_arr, np.sign(closes - opens))
+    cvd = np.cumsum(clv * vols * closes)
+
     regimes = classify_regime_series(closes, highs, lows)
     key_levels = extract_recent_confirmed_levels(htf_df, timeframe=htf_timeframe, pivot_window=3, max_levels=6)
+    liq_hm = compute_2d_liquidity_heatmap(ltf_df, price_bins=44, max_bars=120)
 
     start_i = max(0, ltf_df.height - limit)
     sliced = ltf_df.slice(start_i)
-    e12_s = ema12[start_i:]
-    e21_s = ema21[start_i:]
+
+    def _safe_round(val: float, digits: int = 4) -> float | None:
+        return round(float(val), digits) if np.isfinite(val) else None
 
     candles = []
     for idx, row in enumerate(sliced.iter_rows(named=True)):
+        gi = start_i + idx
         candles.append(
             {
                 "time": int(row["timestamp"] // 1000),
@@ -272,8 +307,22 @@ async def get_market_candles(
                 "low": round(float(row["low"]), 4),
                 "close": round(float(row["close"]), 4),
                 "volume": round(float(row["volume"]), 4),
-                "ema12": round(float(e12_s[idx]), 4),
-                "ema21": round(float(e21_s[idx]), 4),
+                "ema12": round(float(ema12[gi]), 4),
+                "ema21": round(float(ema21[gi]), 4),
+                "ema50": round(float(ema50[gi]), 4),
+                "ema200": round(float(ema200[gi]), 4),
+                "bb_upper": _safe_round(bb_u[gi]),
+                "bb_mid": _safe_round(bb_m[gi]),
+                "bb_lower": _safe_round(bb_l[gi]),
+                "supertrend": _safe_round(st_line[gi]),
+                "supertrend_dir": int(st_dir[gi]),
+                "vwap": _safe_round(vwap[gi]),
+                "rsi14": _safe_round(rsi14[gi], 2),
+                "macd": _safe_round(macd_line[gi], 4),
+                "macd_signal": _safe_round(macd_sig[gi], 4),
+                "macd_hist": _safe_round(macd_hist[gi], 4),
+                "adx14": _safe_round(adx14[gi], 2),
+                "cvd": _safe_round(cvd[gi], 2),
             }
         )
 
@@ -292,6 +341,7 @@ async def get_market_candles(
         "conviction_pct": split["conviction_pct"],
         "bias_label": split["bias_label"],
         "key_levels": key_levels,
+        "liq_overlay_bands": liq_hm.get("overlay_bands", []),
         "candles": candles,
     }
 
@@ -411,15 +461,38 @@ async def delete_strategy(strategy_id: str) -> dict[str, Any]:
     return {"deleted": strategy_id}
 
 
+@app.get("/api/strategies/positive-ev-templates")
+async def get_positive_ev_templates(
+    symbol: str = Query(default="BTCUSDT"),
+    timeframe: str | None = Query(default=None),
+) -> dict[str, Any]:
+    from app.strategy.positive_ev_finder import evaluate_and_rank_ev_templates
+
+    ranked = await evaluate_and_rank_ev_templates(lakehouse, symbol=symbol.upper(), preferred_timeframe=timeframe)
+    return {
+        "symbol": symbol.upper(),
+        "templates": [
+            {
+                **{k: v for k, v in item.items() if k != "strategy"},
+                "strategy": item["strategy"].model_dump(),
+            }
+            for item in ranked
+        ],
+    }
+
+
 @app.post("/api/strategies/compile")
 async def compile_strategy(req: CompilePromptRequest) -> dict[str, Any]:
-    res = await compile_natural_language_strategy(req.prompt, router=mesh_router, default_symbol=req.default_symbol)
+    res = await compile_natural_language_strategy(
+        req.prompt, router=mesh_router, default_symbol=req.default_symbol, lakehouse=lakehouse
+    )
     spec: StrategySpec = res["strategy"]
     return {
         "strategy": spec.model_dump(),
         "recommended_days": res["recommended_days"],
         "compiler_used": res["compiler_used"],
         "audit_notes": res["audit_notes"],
+        "verified_preview": res.get("verified_preview"),
     }
 
 

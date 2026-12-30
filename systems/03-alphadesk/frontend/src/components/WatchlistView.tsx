@@ -247,11 +247,14 @@ export default function WatchlistView({ selectedSymbol, onSelectSymbol }: Watchl
               </div>
             ) : chartData ? (
               <MarketChart
+                symbol={chartData.symbol}
+                timeframe={chartData.timeframe}
                 candles={chartData.candles}
                 keyLevels={chartData.key_levels}
+                liqOverlayBands={chartData.liq_overlay_bands}
                 showEmas={showEmas}
                 showLevels={showLevels}
-                height={460}
+                height={445}
               />
             ) : null}
           </div>

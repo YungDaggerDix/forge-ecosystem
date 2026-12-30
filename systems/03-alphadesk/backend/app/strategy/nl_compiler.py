@@ -468,11 +468,49 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
     notes.extend(af_notes)
 
     # Apply explicit user execution overrides if mentioned in prompt
-    if "limit" in text:
+    explicit_entry = False
+    explicit_tp = False
+    if "fvg" in text and ("limit" in text or "fill" in text or "retest" in text):
+        spec.entry_order_type = "LIMIT_FVG_RETEST"
+        explicit_entry = True
+        notes.append("Execution override: Maker Limit fill on Fair Value Gap (FVG 50%) retest.")
+    elif "limit" in text and ("swing" in text or "structure" in text or "retest" in text):
+        spec.entry_order_type = "LIMIT_SWING_RETEST"
+        explicit_entry = True
+        notes.append("Execution override: Maker Limit fill on Swing/Structure retest.")
+    elif "limit" in text:
         spec.entry_order_type = "LIMIT_PULLBACK_EMA" if "ema" in text else "LIMIT_ATR_OFFSET"
+        explicit_entry = True
         notes.append(f"User override: {spec.entry_order_type} entry execution.")
     elif "stop entry" in text or "stop breakout" in text:
         spec.entry_order_type = "STOP_BREAKOUT"
+        explicit_entry = True
+    elif "market order" in text or "market next" in text:
+        spec.entry_order_type = "MARKET_NEXT_OPEN"
+        explicit_entry = True
+
+    if "swing" in text and ("stop" in text or "sl" in text or "level" in text):
+        spec.risk_model.stop_loss_type = "RELEVANT_SWING_LEVEL"
+        notes.append("Stop Loss anchored at strategy-relevant Swing Level.")
+    elif "atr stop" in text or "atr sl" in text:
+        spec.risk_model.stop_loss_type = "ATR_MULTIPLE"
+
+    if "1r" in text or "fee" in text or "exact" in text:
+        spec.risk_model.exact_1r_fee_inclusive = True
+        notes.append("Exact 1.00R Fee-Inclusive Stop Sizing enabled (caps full stop-outs at -1.00R including fees & slippage).")
+
+    # Parse explicit decimal TP ladder e.g. "tp 1.2, 2.5, 4.0" or "targets 1.5, 3.0"
+    tp_match = re.search(r"(?:tp|targets?|ladder)\s*[:=]?\s*(\d+(?:\.\d+)?(?:\s*[rR])?(?:\s*[,/]\s*\d+(?:\.\d+)?(?:\s*[rR])?)+)", text)
+    if tp_match:
+        raw_nums = re.findall(r"\d+(?:\.\d+)?", tp_match.group(1))
+        parsed_tps = sorted({round(float(x), 2) for x in raw_nums if 0.3 <= float(x) <= 25.0})[:4]
+        if parsed_tps:
+            w = [round(1.0 / len(parsed_tps), 2) for _ in parsed_tps]
+            w[-1] = round(1.0 - sum(w[:-1]), 2)
+            spec.risk_model.take_profit_rr = parsed_tps
+            spec.risk_model.tp_weights = w
+            explicit_tp = True
+            notes.append(f"Parsed custom TP ladder: {parsed_tps}R.")
 
     if "no trail" in text:
         spec.risk_model.trailing_stop_mode = "NONE"
@@ -487,9 +525,9 @@ def deterministic_compile_nl(prompt: str, default_symbol: str = "BTCUSDT") -> tu
     if rp_match:
         spec.risk_model.risk_per_trade_pct = max(0.25, min(5.0, float(rp_match.group(1))))
 
-    if "atr stop" in text or "atr sl" in text:
-        spec.risk_model.stop_loss_type = "ATR_MULTIPLE"
-
+    spec.vault_meta.tags = list(
+        dict.fromkeys([*spec.vault_meta.tags, *(["EXPLICIT_ENTRY"] if explicit_entry else []), *(["EXPLICIT_TP"] if explicit_tp else [])])
+    )
     return spec, notes
 
 
@@ -497,10 +535,40 @@ async def compile_natural_language_strategy(
     prompt: str,
     router: MeshGPURouter | None = None,
     default_symbol: str = "BTCUSDT",
+    lakehouse: Any | None = None,
 ) -> dict[str, Any]:
-    """Compile natural-language strategy description into an auditable StrategySpec + recommended window."""
+    """Compile natural-language strategy description into an auditable StrategySpec + live +EV optimization."""
+    text_low = prompt.lower().strip()
     det_spec, notes = deterministic_compile_nl(prompt, default_symbol=default_symbol)
-    compiler_used = "deterministic_ast_parser_v3"
+    compiler_used = "deterministic_ast_parser_v4"
+    sym = det_spec.symbols[0] if det_spec.symbols else default_symbol.upper()
+
+    asks_for_ev_discovery = any(
+        kw in text_low
+        for kw in ("positive ev", "good ev", "high ev", "high win rate", "good win rate", "profitable system", "best system")
+    )
+
+    if lakehouse is not None and asks_for_ev_discovery:
+        from app.strategy.positive_ev_finder import evaluate_and_rank_ev_templates
+
+        explicit_tf = det_spec.execution_timeframe if re.search(r"\b(5m|15m|30m|1h|2h|4h|1d)\b", text_low) else None
+        ranked = await evaluate_and_rank_ev_templates(lakehouse, symbol=sym, preferred_timeframe=explicit_tf)
+        if ranked:
+            top = ranked[0]
+            best_spec: StrategySpec = top["strategy"]
+            best_spec.natural_language_prompt = prompt.strip()
+            notes.insert(
+                0,
+                f"Empirically selected top +EV system on {sym} ({top['window_days']}d): EV {top['expected_value_r']:+.3f}R | "
+                f"Win Rate {top['win_rate_pct']}% | PF {top['profit_factor']} across {top['total_trades']} trades.",
+            )
+            return {
+                "strategy": best_spec,
+                "recommended_days": top["window_days"],
+                "compiler_used": "empirical_positive_ev_ranker_v4",
+                "audit_notes": notes,
+                "verified_preview": {k: v for k, v in top.items() if k != "strategy"},
+            }
 
     if router is not None and router.config.mode != "deterministic_only":
         sys_prompt = (
@@ -548,7 +616,20 @@ async def compile_natural_language_strategy(
                     compiler_used = f"{llm_res.provider}:{llm_res.model}"
                     notes.append(f"Refined via {compiler_used} and schema-validated.")
             except Exception:
-                notes.append("LLM JSON failed strict schema validation; retained deterministic AST v3 compiler output.")
+                notes.append("LLM JSON failed strict schema validation; retained deterministic AST v4 compiler output.")
+
+    verified_preview: dict[str, Any] | None = None
+    if lakehouse is not None and "EXPLICIT_ENTRY" not in det_spec.vault_meta.tags and "EXPLICIT_TP" not in det_spec.vault_meta.tags:
+        from app.strategy.positive_ev_finder import optimize_spec_for_positive_ev
+
+        opt_spec, metrics = await optimize_spec_for_positive_ev(lakehouse, det_spec, symbol=sym)
+        if metrics is not None:
+            det_spec = opt_spec
+            verified_preview = metrics
+            notes.append(
+                f"Execution auto-calibrated on {sym} ({metrics['window_days']}d): {det_spec.entry_order_type} + Exact 1.00R Swing SL -> "
+                f"EV {metrics['expected_value_r']:+.3f}R ({metrics['win_rate_pct']}% WR, PF {metrics['profit_factor']}, {metrics['total_trades']} trades)."
+            )
 
     rec_days = recommended_window_days(det_spec.execution_timeframe)
     return {
@@ -556,4 +637,5 @@ async def compile_natural_language_strategy(
         "recommended_days": rec_days,
         "compiler_used": compiler_used,
         "audit_notes": notes,
+        "verified_preview": verified_preview,
     }

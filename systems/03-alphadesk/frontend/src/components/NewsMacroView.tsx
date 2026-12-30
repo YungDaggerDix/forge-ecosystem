@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Brain,
   CalendarClock,
+  Clock,
+  Download,
   ExternalLink,
   Newspaper,
   PlusCircle,
@@ -13,7 +15,23 @@ import {
   Target,
 } from "lucide-react";
 import { apiFetch, fmtPct, fmtPrice, fmtR, fmtShortTime, fmtUsd } from "@/lib/api";
-import type { CryptoNewsItem, Direction, MacroCalendarEvent, Timeframe, TradeOutcomeEstimate } from "@/lib/types";
+import type {
+  CryptoNewsItem,
+  Direction,
+  MacroPulseEvent,
+  MacroReactionRow,
+  MacroSessionRow,
+  Timeframe,
+  TradeOutcomeEstimate,
+} from "@/lib/types";
+
+type MacroTz = "Africa/Johannesburg" | "UTC" | "America/New_York";
+
+const TZ_LABELS: Record<MacroTz, string> = {
+  "Africa/Johannesburg": "SAST (UTC+2)",
+  UTC: "UTC",
+  "America/New_York": "NY (ET)",
+};
 
 interface NewsMacroViewProps {
   defaultSymbol: string;
@@ -26,7 +44,11 @@ export default function NewsMacroView({
   onAskAIWithPrompt,
   onLoggedManualTrade,
 }: NewsMacroViewProps) {
-  const [events, setEvents] = useState<MacroCalendarEvent[]>([]);
+  const [events, setEvents] = useState<MacroPulseEvent[]>([]);
+  const [sessions, setSessions] = useState<MacroSessionRow[]>([]);
+  const [reactionRows, setReactionRows] = useState<MacroReactionRow[]>([]);
+  const [macroSource, setMacroSource] = useState<string>("MacroPulse");
+  const [tz, setTz] = useState<MacroTz>("Africa/Johannesburg");
   const [news, setNews] = useState<CryptoNewsItem[]>([]);
   const [aggBias, setAggBias] = useState<string>("NEUTRAL");
   const [aggScore, setAggScore] = useState<number>(0);
@@ -56,30 +78,63 @@ export default function NewsMacroView({
   const [estimate, setEstimate] = useState<TradeOutcomeEstimate | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("macropulse_tz") as MacroTz | null;
+      if (saved && saved in TZ_LABELS) setTz(saved);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const changeTz = (next: MacroTz) => {
+    setTz(next);
+    try {
+      localStorage.setItem("macropulse_tz", next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const fmtInZone = (tsMs: number) =>
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: tz,
+      weekday: "short",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(tsMs));
+
   const loadFeeds = useCallback(
     async (refresh = false) => {
       setLoadingFeeds(true);
       setError(null);
       try {
-        const [cal, wire] = await Promise.all([
-          apiFetch<{ events: MacroCalendarEvent[] }>(
-            `/api/news/macro-calendar?impact=${impactFilter}&country=${countryFilter}&refresh=${refresh}`
+        const [cal, rx, wire] = await Promise.all([
+          apiFetch<{ events: MacroPulseEvent[]; source: string; sessions: MacroSessionRow[] }>(
+            `/api/macropulse/calendar?impact=${impactFilter}&currency=${countryFilter}&refresh=${refresh}`
           ),
+          apiFetch<{ rows: MacroReactionRow[] }>(`/api/macropulse/reaction-matrix?symbol=${symbol.toUpperCase()}&days=365`),
           apiFetch<{ items: CryptoNewsItem[]; aggregate_sentiment: string; aggregate_score: number }>(
             `/api/news/crypto-feed?asset=${assetFilter}&limit=30&refresh=${refresh}`
           ),
         ]);
         setEvents(cal.events);
+        setMacroSource(cal.source);
+        setSessions(cal.sessions || []);
+        setReactionRows(rx.rows || []);
         setNews(wire.items);
         setAggBias(wire.aggregate_sentiment);
         setAggScore(wire.aggregate_score);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to sync ForexFactory / Crypto news feeds");
+        setError(err instanceof Error ? err.message : "Failed to sync MacroPulse / Crypto news feeds");
       } finally {
         setLoadingFeeds(false);
       }
     },
-    [impactFilter, countryFilter, assetFilter]
+    [impactFilter, countryFilter, assetFilter, symbol]
   );
 
   useEffect(() => {
@@ -409,31 +464,68 @@ export default function NewsMacroView({
         </div>
       </section>
 
-      {/* Bottom Split: ForexFactory Calendar + Crypto/Fed RSS News Wire */}
+      {/* Global FX/Crypto Session Strip */}
+      {sessions.length > 0 && (
+        <div className="panel" style={{ padding: "8px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }} className="mono">
+            <Clock size={13} className="text-secondary" />
+            <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>GLOBAL SESSIONS:</span>
+            {sessions.map((s) => (
+              <span key={s.session} className={`badge ${s.is_open ? "bull" : ""}`}>
+                {s.session} · {s.is_open ? "OPEN" : "CLOSED"}
+              </span>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+            <div className="seg-group" role="group" aria-label="MacroPulse Timezone">
+              {(Object.keys(TZ_LABELS) as MacroTz[]).map((z) => (
+                <button
+                  key={z}
+                  id={`btn-tz-${z.replace("/", "-")}`}
+                  className={`seg-btn mono ${tz === z ? "active" : ""}`}
+                  onClick={() => changeTz(z)}
+                >
+                  {TZ_LABELS[z]}
+                </button>
+              ))}
+            </div>
+            <a
+              id="btn-download-macropulse-ics"
+              href={`/api/macropulse/calendar.ics?impact=${impactFilter}`}
+              className="btn btn-sm mono"
+              style={{ textDecoration: "none" }}
+            >
+              <Download size={11} /> .ICS
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Split: MacroPulse Sovereign Calendar + Crypto/Fed RSS News Wire */}
       <div className="split-2col">
-        {/* ForexFactory Economic Calendar */}
+        {/* M1 MacroPulse Sovereign Economic Calendar */}
         <section className="panel">
-          <div className="panel-header">
+          <div className="panel-header" style={{ flexWrap: "wrap", gap: "6px" }}>
             <span className="panel-title">
-              <CalendarClock size={14} /> ForexFactory Macro Calendar ({events.length})
+              <CalendarClock size={14} /> MacroPulse Calendar ({events.length}) · <span className="text-muted">{macroSource}</span>
             </span>
-            <div style={{ display: "flex", gap: "6px" }}>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
               <select
                 aria-label="Filter impact"
                 className="select mono"
-                style={{ width: "auto", padding: "3px 7px", fontSize: "11px" }}
+                style={{ width: "auto", fontSize: "11px" }}
                 value={impactFilter}
                 onChange={(e) => setImpactFilter(e.target.value)}
               >
                 <option value="ALL">Impact: ALL</option>
                 <option value="HIGH">HIGH (RED)</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM (ORG)</option>
+                <option value="LOW">LOW (YLW)</option>
               </select>
               <select
                 aria-label="Filter currency"
                 className="select mono"
-                style={{ width: "auto", padding: "3px 7px", fontSize: "11px" }}
+                style={{ width: "auto", fontSize: "11px" }}
                 value={countryFilter}
                 onChange={(e) => setCountryFilter(e.target.value)}
               >
@@ -450,43 +542,62 @@ export default function NewsMacroView({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>When (UTC)</th>
+                  <th>When ({TZ_LABELS[tz].split(" ")[0]})</th>
                   <th>CCY</th>
-                  <th>Impact</th>
+                  <th>Folder</th>
                   <th>Event</th>
-                  <th>Forecast / Prev</th>
-                  <th>Crypto ATR</th>
+                  <th>Actual</th>
+                  <th>Fcst / Prev</th>
+                  <th>Surprise Z</th>
                 </tr>
               </thead>
               <tbody className="mono">
                 {events.map((ev) => (
                   <tr key={ev.event_id}>
                     <td style={{ whiteSpace: "nowrap" }}>
-                      <div>{fmtShortTime(ev.timestamp_ms)}</div>
+                      <div>{fmtInZone(ev.timestamp_ms)}</div>
                       <div className="text-muted" style={{ fontSize: "10.5px" }}>{fmtCountdown(ev.minutes_until)}</div>
                     </td>
                     <td><strong>{ev.country}</strong></td>
                     <td>
                       <span
                         className={`badge ${
-                          ev.impact === "HIGH" ? "bear" : ev.impact === "MEDIUM" ? "amber" : ""
+                          ev.impact === "HIGH" ? "bear" : ev.impact === "MEDIUM" ? "amber" : ev.impact === "HOLIDAY" ? "" : "cyan"
                         }`}
                       >
                         {ev.impact}
                       </span>
                     </td>
-                    <td style={{ fontFamily: "var(--font-sans), sans-serif", color: "var(--text-primary)" }}>{ev.title}</td>
+                    <td style={{ fontFamily: "var(--font-sans), sans-serif", color: "var(--text-primary)" }}>
+                      {ev.title}{" "}
+                      {ev.inverse_indicator && (
+                        <span className="badge mono" style={{ fontSize: "9.5px" }} title="Inverse indicator: lower print = bullish beat">
+                          ↓GOOD
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      className={
+                        ev.beat_miss === "BEAT" ? "text-bull" : ev.beat_miss === "MISS" ? "text-bear" : "text-secondary"
+                      }
+                      style={{ fontWeight: ev.actual ? 700 : 400 }}
+                    >
+                      {ev.actual || "—"}{" "}
+                      {ev.beat_miss !== "PENDING" && (
+                        <span style={{ fontSize: "9.5px" }}>({ev.beat_miss})</span>
+                      )}
+                    </td>
                     <td className="text-secondary">
                       {ev.forecast || "—"} / {ev.previous || "—"}
                     </td>
-                    <td className={ev.expected_atr_multiplier >= 1.8 ? "text-bear" : ev.expected_atr_multiplier >= 1.3 ? "text-amber" : "text-muted"}>
-                      {ev.expected_atr_multiplier.toFixed(2)}x
+                    <td className={(ev.surprise_z ?? 0) > 0 ? "text-bull" : (ev.surprise_z ?? 0) < 0 ? "text-bear" : "text-muted"}>
+                      {ev.surprise_z !== null ? `${ev.surprise_z >= 0 ? "+" : ""}${ev.surprise_z.toFixed(2)}σ` : "—"}
                     </td>
                   </tr>
                 ))}
                 {events.length === 0 && (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: "center", padding: "24px", color: "var(--text-muted)" }}>
+                    <td colSpan={7} style={{ textAlign: "center", padding: "24px", color: "var(--text-muted)" }}>
                       No macro calendar events matched this filter.
                     </td>
                   </tr>
@@ -585,6 +696,50 @@ export default function NewsMacroView({
           </div>
         </section>
       </div>
+
+      {/* Zero-Lookahead Crypto Post-Release Volatility & Reaction Matrix */}
+      {reactionRows.length > 0 && (
+        <section className="panel">
+          <div className="panel-header">
+            <span className="panel-title">
+              Zero-Lookahead {symbol.toUpperCase()} Post-Release Volatility &amp; Reaction Matrix (365d Lakehouse)
+            </span>
+            <span className="badge cyan mono">CAUSAL 1H CLOSE ANCHOR</span>
+          </div>
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>US Macro Release</th>
+                  <th>Samples</th>
+                  <th>Avg |1h Move|</th>
+                  <th>1h Vol Expansion</th>
+                  <th>Mean +1h</th>
+                  <th>Mean +4h</th>
+                  <th>Mean +24h</th>
+                  <th>+4h Up-Rate</th>
+                </tr>
+              </thead>
+              <tbody className="mono">
+                {reactionRows.map((r) => (
+                  <tr key={r.event}>
+                    <td style={{ fontFamily: "var(--font-sans), sans-serif", fontWeight: 600 }}>{r.event}</td>
+                    <td>{r.n}</td>
+                    <td>{r.mean_abs_1h.toFixed(2)}%</td>
+                    <td className={r.vol_expansion_1h >= 1.5 ? "text-amber" : ""}>
+                      <strong>{r.vol_expansion_1h.toFixed(2)}x</strong>
+                    </td>
+                    <td className={r.mean_ret_1h >= 0 ? "text-bull" : "text-bear"}>{fmtPct(r.mean_ret_1h)}</td>
+                    <td className={r.mean_ret_4h >= 0 ? "text-bull" : "text-bear"}>{fmtPct(r.mean_ret_4h)}</td>
+                    <td className={r.mean_ret_24h >= 0 ? "text-bull" : "text-bear"}>{fmtPct(r.mean_ret_24h)}</td>
+                    <td>{r.up_rate_4h}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </>
   );
 }
