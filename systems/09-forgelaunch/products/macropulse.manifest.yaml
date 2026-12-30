@@ -1,33 +1,65 @@
 slug: macropulse
-name: MacroPulse Calendar & Reaction API
-tagline: Clean-Room Sovereign ForexFactory Alternative with Zero-Lookahead Crypto Volatility Matrices
+name: MacroPulse
+tagline: Sovereign Economic Calendar & Zero-Lookahead Volatility Reaction Matrix for Macro & Crypto Traders
 category: Macro & Economic Data
 status: LIVE
-live_url: https://alphadesk-quant-547694679981.europe-west2.run.app/desk/macro
+theme_preset: macro_broadsheet
+hero_headline: Know how markets move before the red-folder print drops.
+hero_subheadline: A clean-room economic calendar paired with 365-day post-release volatility matrices, automatic inverse-indicator beat/miss scoring, and DST-safe multi-session clocks.
+cta_primary_label: Open MacroPulse Calendar
+live_url: https://quantalpha.cloud.run/desk/macro
 repo_path: systems/03-alphadesk/backend/app/macropulse
-local_hardware_target: CPU-lightweight ($0/mo free public feeds + deterministic US macro schedule)
+deployment_mode: Cloud-hosted or self-hosted via Docker
+incumbent_monthly_usd: 49
+metrics_strip:
+  - value: "365d"
+    label: Event Reaction History
+  - value: "T-15m"
+    label: Catalyst Risk Warnings
+  - value: "RFC 5545"
+    label: Native .ICS Calendar Feed
+  - value: "$9/mo"
+    label: Full Quant Matrix
 highlights:
-  - "1:1 ForexFactory visual literacy — Red/Orange/Yellow/Grey impact folders & Green/Red Actual vs Forecast"
-  - Automatic inverse-indicator sign flip (lower Unemployment Rate or Jobless Claims = bullish Green BEAT)
-  - SAST (Africa/Johannesburg), UTC, and New York IANA DST-safe timezone toggle + .ICS calendar feed
-  - Historical BTC/ETH +1h, +4h, +24h post-release reaction matrix & 1h volatility expansion multiple
+  - Instant visual impact hierarchy with automatic inverse-indicator sign flip (lower unemployment = bullish beat)
+  - 365-day BTC/ETH +1h, +4h, and +24h post-release directional hit-rate and ATR volatility expansion matrix
+  - Historical Surprise Z-Score normalization across prior prints to spot true macro regime shocks
+  - Global Sydney, Tokyo, London, and New York session clocks with one-click .ICS export for Google & Apple calendars
+workflow_steps:
+  - step: "01"
+    title: Filter weekly catalysts by impact
+    detail: Focus on High and Medium impact prints across USD, EUR, GBP, and JPY without ad clutter.
+  - step: "02"
+    title: Inspect historical reaction odds
+    detail: See exact +1h/+4h volatility expansion multiples before sizing an open position into CPI, FOMC, or NFP.
+  - step: "03"
+    title: Automate event blackouts
+    detail: Sync the .ICS feed or call the JSON API so automated strategies pause cleanly ahead of binary macro spikes.
+competitor_comparison:
+  - capability: Ad-Free Economic Calendar & .ICS Feed
+    incumbent: "Ad-heavy portals"
+    ours: Clean, zero ads
+  - capability: 365-Day Crypto Volatility Reaction Matrix
+    incumbent: "$49/mo (Macro terminal add-ons)"
+    ours: "$9/mo Pro"
+  - capability: Programmatic Event Blackout JSON API
+    incumbent: "$150+/mo enterprise feeds"
+    ours: "$29/mo Elite API"
 tiers:
   - id: free
-    name: Trader Calendar
-    price_zar: 0
+    name: Calendar Free
     price_usd: 0
     billing_period: forever
     badge: FREE FOREVER
     features:
-      - Weekly economic calendar with SAST / UTC / NY timezone conversion
-      - Impact & currency filters + Global Sydney/Tokyo/London/NY session clock
+      - Weekly high/medium/low impact economic calendar
+      - Multi-timezone converter & global session overlap clock
       - RFC 5545 .ICS export for Google, Apple & Outlook calendars
   - id: pro
     name: Macro Quant
-    price_zar: 149
     price_usd: 9
     billing_period: monthly
-    badge: QUANT WEDGE
+    badge: MOST POPULAR
     highlighted: true
     features:
       - 365-day BTC/ETH/SOL post-release volatility & directional hit-rate matrix
@@ -35,13 +67,14 @@ tiers:
       - T-15m Red-Folder stop-sweep warnings inside Trade Outcome Estimator
   - id: elite
     name: Algo Feed API
-    price_zar: 449
     price_usd: 29
     billing_period: monthly
     badge: JSON API
     features:
-      - Programmatic JSON REST access for bots & EAs to pause trading around FOMC/CPI/NFP
-      - Webhook push notifications at T-15m and print release
+      - Programmatic JSON REST API for bots & EAs to pause trading around FOMC/CPI/NFP
+      - Webhook push notifications at T-15m and exact print release
 faqs:
-  - q: What happens if upstream calendar mirrors rate-limit with HTTP 429?
-    a: MacroPulse uses a stampede-proof async lock, disk cache, and a deterministic US recurring release engine (NFP, CPI, FOMC, Core PCE, Jobless Claims) so your terminal never goes blind.
+  - q: What happens if upstream calendar mirrors rate-limit?
+    a: MacroPulse uses stampede-proof caching and a deterministic recurring US release schedule fallback (NFP, CPI, FOMC, Core PCE, Jobless Claims) so your feed stays reliable.
+  - q: How is the reaction matrix calculated?
+    a: Strictly causally—every print is aligned to closed hourly candles after release time to measure realized +1h, +4h, and +24h returns and ATR expansion.

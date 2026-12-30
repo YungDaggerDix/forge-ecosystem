@@ -22,23 +22,18 @@ def daily_visitor_hash(ip: str, user_agent: str, salt: str = "forge-pulse") -> s
 
 
 class PulseMetrics:
-    """Lightweight JSON-backed event & conversion funnel aggregator."""
+    """Lightweight Firestore/JSON-backed event, UTM & conversion funnel aggregator."""
 
     def __init__(self, data_dir: Path) -> None:
+        from packages.forgelaunch.firestore_store import VaultStore
+
         self.file = data_dir / "db" / "pulsemetrics_events.json"
-        self.events: list[dict[str, Any]] = []
-        try:
-            if self.file.exists():
-                self.events = json.loads(self.file.read_text(encoding="utf-8"))
-        except Exception:
-            self.events = []
+        self.vault = VaultStore(self.file, collection="forgelaunch_pulse", doc_id="primary")
+        loaded = self.vault.load({"events": []})
+        self.events: list[dict[str, Any]] = loaded.get("events", []) if isinstance(loaded, dict) else (loaded if isinstance(loaded, list) else [])
 
     def _persist(self) -> None:
-        try:
-            self.file.parent.mkdir(parents=True, exist_ok=True)
-            self.file.write_text(json.dumps(self.events[-5000:]), encoding="utf-8")
-        except Exception:
-            pass
+        self.vault.save({"events": self.events[-5000:]})
 
     def record(
         self,

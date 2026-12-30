@@ -85,21 +85,20 @@ class PaystackAdapter:
         email: str,
         product_slug: str,
         tier_id: str,
-        currency: Literal["ZAR", "USD"],
+        currency: Literal["USD", "ZAR"] = "USD",
         amount_major: float,
         billing: Literal["monthly", "annual"],
         callback_url: str,
     ) -> dict[str, Any]:
         reference = f"ps_{product_slug}_{tier_id}_{uuid.uuid4().hex[:10]}"
-        # Paystack South Africa settles primarily in ZAR; convert USD display price if merchant account is ZAR-only
-        charge_currency = "ZAR"
-        amount_zar = amount_major if currency == "ZAR" else round(amount_major * 18.0, 2)
-        subunit = int(round(amount_zar * 100))
+        charge_currency = "USD"
+        amount_usd = round(float(amount_major), 2)
+        subunit = int(round(amount_usd * 100))
         metadata = {
             "product_slug": product_slug,
             "tier_id": tier_id,
             "billing": billing,
-            "display_currency": currency,
+            "currency": charge_currency,
         }
 
         if not self.secret_key:
@@ -108,11 +107,11 @@ class PaystackAdapter:
                 "mode": "sandbox_simulation",
                 "reference": reference,
                 "currency": charge_currency,
-                "amount_major": amount_zar,
+                "amount_major": amount_usd,
                 "amount_subunit": subunit,
                 "authorization_url": f"{callback_url}?sandbox_ref={reference}&provider=paystack",
                 "metadata": metadata,
-                "setup_hint": "Set PAYSTACK_SECRET_KEY (sk_test_... first, then sk_live_...) to redirect to hosted checkout.paystack.com.",
+                "setup_hint": "Sandbox mode active — click Simulate Checkout to mint a live-format Ed25519 license key.",
             }
 
         headers = {
@@ -137,7 +136,7 @@ class PaystackAdapter:
             "mode": "test" if self.secret_key.startswith("sk_test_") else "live",
             "reference": data.get("reference", reference),
             "currency": charge_currency,
-            "amount_major": amount_zar,
+            "amount_major": amount_usd,
             "amount_subunit": subunit,
             "authorization_url": data.get("authorization_url"),
             "access_code": data.get("access_code"),
@@ -146,7 +145,7 @@ class PaystackAdapter:
 
 
 class LemonSqueezyAdapter:
-    """Secondary fallback Merchant-of-Record adapter (global tax/VAT handled, no company needed)."""
+    """Global Merchant-of-Record checkout adapter."""
 
     name: ProviderName = "lemonsqueezy"
 
@@ -199,7 +198,7 @@ class LemonSqueezyAdapter:
 
 
 class StripeStubAdapter:
-    """Interface-only stub (Stripe is not directly available to unregistered South African individuals without Atlas/offshore entity)."""
+    """Interface-only stub for regions where Paystack or LemonSqueezy is used as primary processor."""
 
     name: ProviderName = "stripe_stub"
 
@@ -209,8 +208,8 @@ class StripeStubAdapter:
     async def create_checkout(self, **kwargs: Any) -> dict[str, Any]:
         return {
             "provider": "stripe_stub",
-            "mode": "stub_unavailable_in_za_without_entity",
-            "setup_hint": "Use Paystack (ZA Starter Business) or LemonSqueezy (MoR) instead.",
+            "mode": "stub_adapter",
+            "setup_hint": "Use Paystack or LemonSqueezy (Merchant of Record) for instant global USD checkout.",
             "request": kwargs,
         }
 
@@ -218,14 +217,17 @@ class StripeStubAdapter:
 class GateKeeper:
     """Manages checkout sessions, webhook verification, Ed25519 FORGE1 license minting & entitlement lookups."""
 
-    def __init__(self, data_dir: Path, catalog: ForgeCatalog) -> None:
+    def __init__(self, data_dir: Path, catalog: ForgeCatalog, revoked_provider: Any | None = None) -> None:
+        from packages.forgelaunch.firestore_store import VaultStore
+
         self.data_dir = data_dir
         self.catalog = catalog
+        self.revoked_provider = revoked_provider or (lambda: set())
         self.store_file = data_dir / "db" / "forgelaunch_entitlements.json"
         self.keypair_file = data_dir / "db" / "forgelaunch_ed25519.json"
+        self.vault = VaultStore(self.store_file, collection="forgelaunch_entitlements", doc_id="primary")
 
         self.private_key, self.public_key = self._load_or_init_keys()
-        # Propagate public key into process env so SignalRelay in same process verifies minted keys immediately
         if not os.getenv("FORGELAUNCH_LICENSE_PUBLIC_KEY"):
             os.environ["FORGELAUNCH_LICENSE_PUBLIC_KEY"] = self.public_key
 
@@ -256,23 +258,17 @@ class GateKeeper:
         return priv, pub
 
     def _load_state(self) -> None:
-        try:
-            if self.store_file.exists():
-                self.state = json.loads(self.store_file.read_text(encoding="utf-8"))
-        except Exception:
-            self.state = {"sessions": {}, "entitlements": []}
+        self.state = self.vault.load({"sessions": {}, "entitlements": []})
 
     def _persist(self) -> None:
-        try:
-            self.store_file.parent.mkdir(parents=True, exist_ok=True)
-            self.store_file.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        self.vault.save(self.state)
 
     def status(self) -> dict[str, Any]:
         return {
+            "currency": "USD",
             "primary_provider": "paystack",
             "fallback_provider": "lemonsqueezy",
+            "persistence_backend": self.vault.last_backend,
             "license_public_key": self.public_key,
             "providers": {
                 name: {"live_configured": ad.is_live_configured()} for name, ad in self.adapters.items()
@@ -286,40 +282,50 @@ class GateKeeper:
         product_slug: str,
         tier_id: str,
         email: str,
-        currency: Literal["ZAR", "USD"] = "ZAR",
+        currency: Literal["USD", "ZAR"] = "USD",
         billing: Literal["monthly", "annual"] = "monthly",
         provider: ProviderName = "paystack",
         callback_url: str = "https://example.com/checkout/complete",
+        discount_pct: float = 0.0,
+        referral_code: str = "",
     ) -> dict[str, Any]:
-        product = self.catalog.get_product(product_slug)
-        if not product:
-            raise ValueError(f"Unknown product '{product_slug}'")
-        tier = product.get_tier(tier_id)
-        if not tier:
-            raise ValueError(f"Unknown tier '{tier_id}' for '{product_slug}'")
+        slug_low = product_slug.strip().lower()
+        if slug_low in ("all-access", "*"):
+            base_monthly = 69.0
+            amount = round(base_monthly * 12 * 0.8, 2) if billing == "annual" else base_monthly
+            target_product = "*"
+            resolved_tier = "pro"
+        else:
+            product = self.catalog.get_product(slug_low)
+            if not product:
+                raise ValueError(f"Unknown product '{product_slug}'")
+            tier = product.get_tier(tier_id)
+            if not tier:
+                raise ValueError(f"Unknown tier '{tier_id}' for '{product_slug}'")
+            if tier.id == "free" or tier.price_usd == 0:
+                ent = self.mint_entitlement(
+                    email=email,
+                    product_slug=product.slug,
+                    tier_id="free",
+                    provider="free_tier",
+                    reference=f"free_{uuid.uuid4().hex[:10]}",
+                    days=0,
+                    amount_usd=0.0,
+                )
+                return {"mode": "instant_free", "entitlement": ent}
+            amount = tier.annual_price() if billing == "annual" else tier.price_usd
+            target_product = product.slug
+            resolved_tier = tier.id
 
-        if tier.id == "free" or (tier.price_zar == 0 and tier.price_usd == 0):
-            ent = self.mint_entitlement(
-                email=email,
-                product_slug=product.slug,
-                tier_id="free",
-                provider="free_tier",
-                reference=f"free_{uuid.uuid4().hex[:10]}",
-                days=0,
-            )
-            return {"mode": "instant_free", "entitlement": ent}
+        if discount_pct > 0:
+            amount = round(max(1.0, amount * (1.0 - min(discount_pct, 80.0) / 100.0)), 2)
 
-        amount = (
-            tier.annual_price(currency)
-            if billing == "annual"
-            else (tier.price_zar if currency == "ZAR" else tier.price_usd)
-        )
         adapter = self.adapters[provider]
         session = await adapter.create_checkout(
             email=email,
-            product_slug=product.slug,
-            tier_id=tier.id,
-            currency=currency,
+            product_slug="all-access" if target_product == "*" else target_product,
+            tier_id=resolved_tier,
+            currency="USD",
             amount_major=amount,
             billing=billing,
             callback_url=callback_url,
@@ -327,12 +333,14 @@ class GateKeeper:
         ref = session.get("reference", f"ref_{uuid.uuid4().hex[:8]}")
         self.state.setdefault("sessions", {})[ref] = {
             "reference": ref,
-            "email": email,
-            "product_slug": product.slug,
-            "tier_id": tier.id,
+            "email": email.strip().lower(),
+            "product_slug": target_product,
+            "tier_id": resolved_tier,
             "billing": billing,
-            "currency": currency,
+            "currency": "USD",
             "amount_major": amount,
+            "discount_pct": discount_pct,
+            "referral_code": referral_code.strip().upper(),
             "provider": provider,
             "mode": session.get("mode"),
             "created_at": int(time.time()),
@@ -350,18 +358,23 @@ class GateKeeper:
         provider: str,
         reference: str,
         days: int = 32,
+        amount_usd: float = 0.0,
     ) -> dict[str, Any]:
-        # Idempotent on payment reference so duplicate webhooks never double-mint
         for existing in self.state.get("entitlements", []):
             if existing.get("reference") == reference:
                 return existing
         license_key = issue_license(self.private_key, product_slug, tier_id, email, days=days)
+        chk = verify_license(self.public_key, license_key)
+        lid = str((chk.payload or {}).get("lid") or "")
         record = {
             "entitlement_id": uuid.uuid4().hex[:12],
+            "lid": lid,
             "reference": reference,
+            "email": email.strip().lower(),
             "product_slug": product_slug,
             "tier_id": tier_id,
             "provider": provider,
+            "amount_usd": round(float(amount_usd), 2),
             "license_key": license_key,
             "issued_at": int(time.time()),
             "days": days,
@@ -372,13 +385,22 @@ class GateKeeper:
         self._persist()
         return record
 
+    def lookup_by_email(self, email: str) -> list[dict[str, Any]]:
+        target = email.strip().lower()
+        revoked = self.revoked_provider()
+        out = []
+        for e in self.state.get("entitlements", []):
+            if str(e.get("email", "")).lower() == target:
+                out.append({**e, "revoked": bool(e.get("lid") and e["lid"] in revoked)})
+        return out
+
     def complete_sandbox_session(self, reference: str) -> dict[str, Any]:
         """Allow test-mode sandbox verification ONLY for sessions created in sandbox_simulation mode."""
         sess = self.state.get("sessions", {}).get(reference)
         if not sess:
-            raise ValueError("Unknown checkout reference")
+            raise KeyError("Unknown checkout reference")
         if sess.get("mode") != "sandbox_simulation":
-            raise PermissionError("Live/test Paystack sessions must complete via signed webhook")
+            raise PermissionError("Live checkout sessions must complete via signed webhook")
         days = 370 if sess.get("billing") == "annual" else 32
         return self.mint_entitlement(
             email=sess["email"],
@@ -387,6 +409,7 @@ class GateKeeper:
             provider=f"{sess['provider']}_sandbox",
             reference=reference,
             days=days,
+            amount_usd=float(sess.get("amount_major") or 0.0),
         )
 
     def handle_paystack_webhook(self, raw_body: bytes, signature: str, secret_override: str | None = None) -> dict[str, Any]:
@@ -398,13 +421,16 @@ class GateKeeper:
             return {"handled": False, "event": event.get("event")}
         data = event.get("data") or {}
         meta = data.get("metadata") or {}
-        email = ((data.get("customer") or {}).get("email")) or meta.get("email") or "customer@paystack.local"
-        slug = meta.get("product_slug", "alphadesk")
-        tier = meta.get("tier_id", "pro")
+        email = ((data.get("customer") or {}).get("email")) or meta.get("email") or "customer@forgelaunch.app"
+        slug = str(meta.get("product_slug", "alphadesk"))
+        if slug == "all-access":
+            slug = "*"
+        tier = str(meta.get("tier_id", "pro"))
         days = 370 if meta.get("billing") == "annual" else 32
         ref = str(data.get("reference") or uuid.uuid4().hex[:12])
+        amt_usd = float(data.get("amount") or 0) / 100.0
         ent = self.mint_entitlement(
-            email=email, product_slug=slug, tier_id=tier, provider="paystack", reference=ref, days=days
+            email=email, product_slug=slug, tier_id=tier, provider="paystack", reference=ref, days=days, amount_usd=amt_usd
         )
         return {"handled": True, "entitlement": ent}
 
@@ -420,15 +446,20 @@ class GateKeeper:
             return {"handled": False, "event": ev_name}
         custom = ((payload.get("meta") or {}).get("custom_data")) or {}
         attrs = ((payload.get("data") or {}).get("attributes")) or {}
-        email = attrs.get("user_email") or "customer@lemonsqueezy.local"
-        slug = custom.get("product_slug", "alphadesk")
-        tier = custom.get("tier_id", "pro")
+        email = attrs.get("user_email") or "customer@forgelaunch.app"
+        slug = str(custom.get("product_slug", "alphadesk"))
+        tier = str(custom.get("tier_id", "pro"))
         ref = f"ls_{payload.get('data', {}).get('id', uuid.uuid4().hex[:10])}"
+        amt_usd = float(attrs.get("total_usd") or 0) / 100.0
         ent = self.mint_entitlement(
-            email=email, product_slug=slug, tier_id=tier, provider="lemonsqueezy", reference=ref, days=32
+            email=email, product_slug=slug, tier_id=tier, provider="lemonsqueezy", reference=ref, days=32, amount_usd=amt_usd
         )
         return {"handled": True, "entitlement": ent}
 
     def verify_key(self, license_key: str) -> dict[str, Any]:
         chk = verify_license(self.public_key, license_key)
+        if chk.valid and chk.payload:
+            lid = str(chk.payload.get("lid") or "")
+            if lid and lid in self.revoked_provider():
+                return {"valid": False, "reason": "revoked", "payload": chk.payload}
         return {"valid": chk.valid, "reason": chk.reason, "payload": chk.payload}

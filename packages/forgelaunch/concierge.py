@@ -1,4 +1,4 @@
-"""ConciergeBot — RAG Product & Pricing Assistant grounded on ForgeCatalog YAML manifests via MeshGPU."""
+"""ConciergeBot v2 — Global USD-Only RAG Product & Pricing Assistant grounded on ForgeCatalog YAML manifests."""
 
 from __future__ import annotations
 
@@ -25,10 +25,13 @@ def retrieve_manifest_context(catalog: ForgeCatalog, query: str, product_slug: s
 
     for p in products:
         tier_lines = ", ".join(
-            f"{t.name} ({t.id.upper()}): R{t.price_zar:.0f} / ${t.price_usd:.0f} ({t.billing_period}) — {'; '.join(t.features[:3])}"
+            f"{t.name} ({t.id.upper()}): ${t.price_usd:.0f} USD ({t.billing_period}) — {'; '.join(t.features[:3])}"
             for t in p.tiers
         )
-        overview = f"{p.name} ({p.slug}): {p.tagline}. Hardware: {p.local_hardware_target}. Highlights: {'; '.join(p.highlights)}. Pricing tiers: {tier_lines}."
+        overview = (
+            f"{p.name} ({p.slug}): {p.tagline}. Deployment: {p.deployment_mode}. "
+            f"Highlights: {'; '.join(p.highlights)}. Pricing tiers: {tier_lines}."
+        )
         score = len(q_tokens & _tokenize(overview)) + (2.0 if p.slug in query.lower() else 0.5)
         chunks.append((score, {"product": p.slug, "section": "overview_and_pricing", "text": overview}))
 
@@ -42,27 +45,26 @@ def retrieve_manifest_context(catalog: ForgeCatalog, query: str, product_slug: s
 
 
 class ConciergeBot:
-    """Answers buyer questions on pricing (ZAR/USD), Paystack checkout, local 5060 Ti setup, and features."""
+    """Answers buyer questions on USD pricing, checkout, self-hosting, and product features."""
 
     def __init__(self, catalog: ForgeCatalog, router: MeshGPURouter | None = None) -> None:
         self.catalog = catalog
         self.router = router or MeshGPURouter()
 
-    async def ask(self, question: str, product_slug: str | None = None, currency: str = "ZAR") -> dict[str, Any]:
+    async def ask(self, question: str, product_slug: str | None = None, currency: str = "USD") -> dict[str, Any]:
         ctx = retrieve_manifest_context(self.catalog, question, product_slug=product_slug)
         context_block = "\n".join(f"- {c['text']}" for c in ctx)
         sys_prompt = (
-            "You are ForgeLaunch ConciergeBot for the Forge Ecosystem. Answer concisely and accurately using ONLY "
-            "the grounded product manifest context below. Quote prices in both ZAR (R) and USD ($), mention Paystack "
-            "(South Africa Starter Business, no company needed) + LemonSqueezy fallback when payment is asked, and "
-            "never promise trading profits or give financial advice.\n\n"
+            "You are the ForgeLaunch Product Concierge. Answer concisely and professionally using ONLY "
+            "the grounded product manifest context below. Quote all prices strictly in USD ($), never mention personal "
+            "hardware specs, explain instant Ed25519 license activation and Docker self-hosting when asked, and never give financial advice.\n\n"
             f"GROUNDED CATALOG CONTEXT:\n{context_block}"
         )
         llm = await self.router.complete(sys_prompt, [{"role": "user", "content": question}], temperature=0.2)
         if llm.content:
             reply = llm.content
         else:
-            reply = self._deterministic_reply(question, product_slug, currency, ctx)
+            reply = self._deterministic_reply(question, product_slug, ctx)
         return {
             "reply": reply,
             "provider": llm.provider,
@@ -70,32 +72,36 @@ class ConciergeBot:
             "citations": [f"{c['product']}:{c['section']}" for c in ctx],
         }
 
-    def _deterministic_reply(self, question: str, product_slug: str | None, currency: str, ctx: list[dict[str, str]]) -> str:
+    def _deterministic_reply(self, question: str, product_slug: str | None, ctx: list[dict[str, str]]) -> str:
         q = question.lower()
         target = (self.catalog.get_product(product_slug) if product_slug else None) or self.catalog.get_product("alphadesk")
         if not target:
-            return "No products are loaded in ForgeCatalog yet."
+            return "No products are loaded in the catalog yet."
 
-        if any(k in q for k in ("pay", "zar", "rand", "south africa", "paystack", "company", "card", "eft")):
+        if any(k in q for k in ("pay", "usd", "billing", "card", "checkout", "refund", "invoice", "trial")):
             return (
-                "ForgeLaunch uses **Paystack** as the primary payment gateway for South Africa — $0 monthly fee, "
-                "native ZAR (Rand) Cards & Instant EFT plus international cards, and compatible with Paystack Starter "
-                "Business / Sole Proprietor accounts (no registered CIPC company required). **LemonSqueezy** is also "
-                "built in as a pluggable Merchant-of-Record fallback. Immediately on payment confirmation, GateKeeper "
-                "mints an offline-verifiable `FORGE1` Ed25519 license key."
+                "All plans are billed transparently in **USD ($)** with instant global card checkout (Paystack & LemonSqueezy supported) "
+                "and a **20% annual discount**. Promo code `LAUNCH25` applies 25% off, or you can start an instant **7-day Pro trial** "
+                "with zero credit card required. Immediately on confirmation, you receive an offline-verifiable `FORGE1` license key."
+            )
+
+        if any(k in q for k in ("bundle", "all access", "all-access", "discount", "coupon")):
+            return (
+                "The **Forge All-Access Pass ($69/mo USD or $55/mo billed annually)** issues a single wildcard `FORGE1` license key "
+                "that unlocks Pro tiers across **AlphaDesk Quant, ApexAudit / FixForge, MacroPulse, and ChartForge** simultaneously."
             )
 
         if any(k in q for k in ("price", "cost", "tier", "plan", "free", "pro", "elite", "how much")):
-            lines = [f"**{target.name}** pricing ({currency} primary):"]
+            lines = [f"**{target.name}** pricing (USD):"]
             for t in target.tiers:
-                price_str = "Free forever (R0 / $0)" if t.price_zar == 0 else f"R{t.price_zar:.0f}/mo (${t.price_usd:.0f}/mo)"
+                price_str = "Free forever ($0)" if t.price_usd == 0 else f"${t.price_usd:.0f}/mo (${t.monthly_if_annual():.0f}/mo billed annually)"
                 lines.append(f"- **{t.name} (`{t.id.upper()}`)**: {price_str} — {t.features[0]}")
             return "\n".join(lines)
 
-        if any(k in q for k in ("gpu", "5060", "local", "pc", "hardware", "self-host", "offline")):
+        if any(k in q for k in ("self-host", "docker", "local", "offline", "deploy", "privacy")):
             return (
-                f"**{target.name}** is engineered local-first (`$0/mo` runtime) for your **RTX 5060 Ti 16GB** via "
-                f"MeshGPU + Ollama, while also running live on Google Cloud Run Starter Tier. ({target.local_hardware_target})"
+                f"**{target.name}** supports both hosted cloud access and private **Docker self-hosting** ({target.deployment_mode}). "
+                "License keys verify locally via Ed25519 cryptography with zero phone-home tracking."
             )
 
         top_faq = next((c["text"] for c in ctx if c["section"] == "faq"), None)

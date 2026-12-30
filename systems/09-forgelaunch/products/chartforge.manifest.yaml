@@ -1,37 +1,80 @@
 slug: chartforge
-name: ChartForge Replay & DerivPulse Suite
-tagline: Zero-Hindsight Bar-by-Bar Replay + Free Multi-Venue Coinglass Derivatives Intelligence
+name: ChartForge Replay
+tagline: Zero-Hindsight Bar-by-Bar Market Replay, Causal SMC Overlays & Multi-Venue Derivatives Intelligence
 category: Charting & Orderflow
 status: LIVE
-live_url: https://alphadesk-quant-547694679981.europe-west2.run.app/desk/replay
+theme_preset: studio_slate
+hero_headline: Drill your execution without hindsight bias.
+hero_subheadline: Step through historical crypto markets candle-by-candle with server-sliced zero-lookahead SMC overlays, conservative stop-first paper tickets, and cross-venue open interest & liquidation analytics.
+cta_primary_label: Launch ChartForge Replay
+live_url: https://quantalpha.cloud.run/desk/replay
 repo_path: systems/03-alphadesk/backend/app/chartforge
-local_hardware_target: Parquet + DuckDB local lakehouse + OKX/Bybit/Hyperliquid keyless APIs
+deployment_mode: Cloud-hosted or self-hosted via Docker
+incumbent_monthly_usd: 75
+metrics_strip:
+  - value: "0%"
+    label: Hindsight Leakage
+  - value: "1x–8x"
+    label: Smooth Replay Speeds
+  - value: "3 Venues"
+    label: OKX, Bybit & Hyperliquid
+  - value: "$12/mo"
+    label: Full Replay + Orderflow
 highlights:
-  - Strictly causal bar-by-bar replay — future bars are sliced off server-side before SMC math runs
-  - Live BOS / CHoCH, Liquidity Sweeps, Unfilled FVGs, and Daily-Anchored VWAP overlays
-  - Stop-first conservative paper-order simulator to drill discretionary execution without hindsight
-  - Cross-venue Open Interest, 8h normalized funding regimes, squeeze crowding & liquidation magnets
+  - Strictly causal bar-by-bar replay — future candles are sliced off server-side before SMC structure math runs
+  - Persistent zoom & pan canvas so you stay locked on your exact entry zone as live replay candles print
+  - Causal BOS / CHoCH, Liquidity Sweeps, Unfilled FVGs, and Daily-Anchored VWAP overlays
+  - Cross-venue Open Interest, normalized 8h funding regimes, squeeze crowding & estimated liquidation magnets
+workflow_steps:
+  - step: "01"
+    title: Jump to any historical market regime
+    detail: Pick a symbol and timeframe (15m to 4h) and slice the chart cleanly at a past cursor with zero future peek.
+  - step: "02"
+    title: Place stop-first paper brackets
+    detail: Execute realistic Long/Short paper entries with stop-loss and take-profit levels evaluated conservatively bar-by-bar.
+  - step: "03"
+    title: Review orderflow & journal metrics
+    detail: Pair your replay drills with DerivPulse funding/OI telemetry to compress months of screen time into an afternoon.
+competitor_comparison:
+  - capability: Multi-Timeframe Bar Replay (15m–4h)
+    incumbent: "$30/mo (TradingView Plus)"
+    ours: Included in Free & Pro
+  - capability: Server-Sliced Zero-Hindsight SMC Overlays
+    incumbent: "Client-side repainting scripts"
+    ours: Strictly causal
+  - capability: Cross-Venue OI, Funding & Liquidation Clusters
+    incumbent: "$45/mo (Coinglass Pro)"
+    ours: "$12/mo Pro"
 tiers:
   - id: free
     name: Replay Sandbox
-    price_zar: 0
     price_usd: 0
     billing_period: forever
-    badge: INCLUDED
+    badge: FREE FOREVER
     features:
       - Bar-by-bar replay across 15m, 30m, 1h & 4h with 1x/3x/8x playback
       - Causal SMC structure overlays & paper-order practice tickets
+      - Persistent zoom & pan viewport
   - id: pro
     name: Orderflow Pro
-    price_zar: 199
     price_usd: 12
     billing_period: monthly
-    badge: PRO SUITE
+    badge: MOST POPULAR
     highlighted: true
     features:
-      - Full DerivPulse OKX + Bybit + Hyperliquid OI, funding & squeeze crowding dashboard
-      - Volume-weighted estimated liquidation cluster maps (5x-100x cohorts, swept levels removed)
+      - Full multi-venue OKX, Bybit & Hyperliquid OI, funding & squeeze dashboard
+      - Volume-weighted estimated liquidation cluster maps (10x–100x cohorts)
       - Backtest run trade markers overlaid directly on ChartForge replay
+  - id: elite
+    name: Team & API
+    price_usd: 39
+    billing_period: monthly
+    badge: FULL ACCESS
+    features:
+      - Programmatic replay & derivatives snapshot API endpoints
+      - Shared replay drill templates for trading cohorts & prop desks
 faqs:
-  - q: Are liquidation clusters exact exchange orderbook data or estimates?
-    a: They are transparently labelled volume-weighted cohort estimates across 5x-100x leverage tiers with causally swept levels removed, built 100% from free public market data.
+  - q: Why is server-sliced replay important?
+    a: Client-side indicators often compute pivots across the entire dataset first, leaking future swings onto past bars. ChartForge physically slices the array before running structure detection.
+  - q: Are liquidation clusters exact orderbook data or estimates?
+    a: They are transparently labeled volume-weighted cohort estimates across 10x–100x leverage tiers with causally swept levels cleared as price trades through them.

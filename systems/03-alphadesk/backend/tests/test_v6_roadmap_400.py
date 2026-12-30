@@ -237,9 +237,9 @@ def test_wave4_clonecat_hub_sql_guard_and_v6_api_routes() -> None:
     assert client.post("/api/webhooks/tradingview", json={"ticker": "BTCUSDT", "action": "BUY", "price": 95000}).status_code == 200
     assert client.get("/api/privacy/export").status_code == 200
 
-    # ForgeLaunch ZAR + 7d Trial + Referral + MRR
-    q = client.get("/api/forgelaunch/pricing/quote?billing=annual&usd_to_zar=18.65")
-    assert q.status_code == 200 and q.json()["tiers"][1]["zar_monthly"] > 0
+    # ForgeLaunch USD Pricing + 7d Trial + Referral + MRR
+    q = client.get("/api/forgelaunch/pricing/quote?billing=annual")
+    assert q.status_code == 200 and q.json()["currency"] == "USD" and q.json()["tiers"][1]["usd_monthly"] > 0
     tr = client.post("/api/forgelaunch/trial/mint", json={"email": "sa.trader@example.com"})
     assert tr.status_code == 200 and tr.json()["entitlement"]["license_key"].startswith("FORGE1.")
     ref = client.post("/api/forgelaunch/referral/create", json={"email": "sa.trader@example.com"})

@@ -1,53 +1,89 @@
 slug: alphadesk
-name: AlphaDesk Quant v4
-tagline: Institutional Crypto Quant Terminal — Zero-Lookahead Backtester, System Vault, Trigger Radar & Dual-Brain AI
+name: AlphaDesk Quant
+tagline: Institutional Crypto Quant Terminal — Zero-Lookahead Backtester, Multi-Exchange Orderflow, 2D LiqMap & Screen-Aware AI
 category: Quant Trading & Analytics
 status: LIVE
-live_url: https://alphadesk-quant-547694679981.europe-west2.run.app
+theme_preset: quant_dark
+hero_headline: Backtest, verify, and execute with institutional discipline.
+hero_subheadline: Replace fragmented charts, derivatives dashboards, and spreadsheets with one strictly causal crypto quant workstation—built for verified positive expectancy and Exact 1.00R fee-inclusive risk control.
+cta_primary_label: Launch AlphaDesk Terminal
+live_url: https://quantalpha.cloud.run
 repo_path: systems/03-alphadesk
-local_hardware_target: NVIDIA RTX 5060 Ti 16GB (Ollama local-first, $0/mo) + Cloud Run Starter Tier
+deployment_mode: Cloud-hosted or self-hosted via Docker
+incumbent_monthly_usd: 240
+metrics_strip:
+  - value: "10"
+    label: Integrated Quant Desks
+  - value: "Exact 1R"
+    label: Fee-Inclusive Stop Sizing
+  - value: "0"
+    label: Lookahead Leakage
+  - value: "$19/mo"
+    label: Replaces $240/mo Stack
 highlights:
-  - Bidirectional (LONG / SHORT / BOTH) causal SEQUENCE & ALL backtester across 15m, 30m, 1h, 4h, and 1d
-  - Exact 100% normalized Red/Green Directional Conviction Ratio bar powered by Purged-CV LightGBM + Regime prior
-  - Visual Multi-Stage System Builder & Verified Strategy Vault wired to Live Trigger Radar
-  - Bundled M1 MacroPulse, M2 DerivPulse, M3 ChartForge Bar Replay, M4 EdgeStats & M6 SignalRelay
+  - Verified positive-EV strategy templates with Limit FVG/Swing Retest fills and Exact 1.00R fee-inclusive sizing
+  - Institutional audit suite — Deflated Sharpe Ratio (DSR), PBO overfit score, t-stat significance, Quarter-Kelly & Pine Script v6 export
+  - VeloFlow multi-exchange orderflow (Perp + Spot CVD, OI, 8h Funding, causal divergences) & 2D thermal Liquidity Heatmap
+  - Global EyeHawk screen-aware AI co-pilot that reads your live screener/chart context and backtests setups in one click
+  - Read-only ExchangeSync auto-journal (Hyperliquid, OKX, Bybit, Bitget, Binance & TradeZella CSV) + Prop-Firm challenge tracker
+workflow_steps:
+  - step: "01"
+    title: Describe or pick a verified +EV strategy
+    detail: Write plain English or choose a live-ranked template with maker limit retests and swing-level stops.
+  - step: "02"
+    title: Stress-test before risking a dollar
+    detail: Inspect Deflated Sharpe, 6-pair robustness, 2x fee stress, and AI Devil's Advocate audit before promoting to your Vault.
+  - step: "03"
+    title: Monitor triggers & auto-log every trade
+    detail: Watch live setups on Trigger Radar, inspect VeloFlow + 2D LiqMap confluence, and auto-sync closed fills into EdgeStats.
+competitor_comparison:
+  - capability: Multi-TF Causal Backtester + Pine v6 Export
+    incumbent: "$60/mo (TradingView Premium)"
+    ours: Included
+  - capability: Cross-Exchange Orderflow & CVD Divergences
+    incumbent: "$95/mo (Velo / Orderflow Suites)"
+    ours: Included
+  - capability: 2D Thermal Liquidation Heatmap & OI
+    incumbent: "$45/mo (Coinglass Pro)"
+    ours: Included
+  - capability: Trade Journal, Prop Tracker & Shadow Leakage
+    incumbent: "$40/mo (TradeZella)"
+    ours: Included
 tiers:
   - id: free
-    name: Sovereign Community
-    price_zar: 0
+    name: Open-Core
     price_usd: 0
     billing_period: forever
-    badge: OPEN SOURCE
+    badge: FREE FOREVER
     features:
-      - Full local execution on Windows 11 / Linux + RTX 5060 Ti 16GB
-      - Bidirectional Backtest Lab, MacroPulse Calendar (SAST/UTC/NY) & ChartForge Bar Replay
-      - Free SignalRelay Telegram/Discord room (30-minute delayed alerts)
+      - Full Docker self-hosting & hosted sandbox access
+      - Causal Backtest Lab with Exact 1.00R fee-inclusive sizing
+      - MacroPulse economic calendar, ChartForge Bar Replay & CloneCat Hub
+      - Free SignalRelay feed (30-minute delayed alerts)
   - id: pro
     name: Desk Pro
-    price_zar: 299
     price_usd: 19
     billing_period: monthly
     badge: MOST POPULAR
     highlighted: true
     features:
-      - Hosted Cloud Sync (Google Auth + Firestore Strategy Vault, Watchlist & Journal)
-      - Instant 0-second Pro SignalRelay alerts with full Entry, Stop Loss & TP1-TP3 levels
-      - DerivPulse Multi-Venue Liquidation Cluster Maps + MacroPulse 365d Crypto Reaction Matrix
-      - EdgeStats Automated MAE/MFE Coaching Diagnostics & Markdown Tear-Sheets
+      - Instant 0-second SignalRelay alerts with full Entry, SL & TP1-TP3 levels
+      - Cloud Sync across Watchlist, Verified Vault & Shadow Journal
+      - Full VeloFlow multi-exchange divergences, 2D LiqMap & EyeHawk AI
+      - Quant v6 DSR/PBO audit, 6-pair robustness & Pine Script v6 export
   - id: elite
-    name: Prop & API Syndicate
-    price_zar: 799
+    name: Syndicate & API
     price_usd: 49
     billing_period: monthly
     badge: FULL API
     features:
-      - Everything in Desk Pro plus REST & WebSocket API access (/api/macropulse, /api/derivpulse)
-      - Unlimited custom SignalRelay webhook rooms for your own trading community
-      - Priority MeshGPU cloud burst quota & multi-symbol portfolio parameter sweeps
+      - Everything in Desk Pro plus programmatic REST & Webhook API access
+      - Unlimited SignalRelay rooms for private trading communities
+      - Multi-symbol portfolio parameter sweeps & white-label tear sheets
 faqs:
-  - q: Can I pay in South African Rand (ZAR) without a company account?
-    a: Yes. ForgeLaunch uses Paystack as the primary gateway (supporting ZAR cards, Instant EFT, and international cards) and LemonSqueezy as a global fallback.
-  - q: Does AlphaDesk execute live orders on my exchange account?
-    a: No. By default ALPHADESK_LIVE_EXECUTION_ENABLED is false. AlphaDesk is a non-custodial research, backtesting, and decision-support terminal — never financial advice.
-  - q: How do I unlock Pro SignalRelay rooms after checkout?
-    a: GateKeeper mints an offline-verifiable Ed25519 license key (FORGE1....) immediately on payment webhook confirmation. Paste it into SignalRelay in AlphaDesk to unlock instant Pro dispatches.
+  - q: Does AlphaDesk execute live orders or require custody of my funds?
+    a: Never. AlphaDesk is strictly non-custodial and read-only by default. ExchangeSync only reads public wallet/fill history and never places trades or stores private withdrawal keys.
+  - q: How does licensing work after checkout?
+    a: Immediately upon checkout confirmation you receive an offline-verifiable Ed25519 license key (FORGE1....) that unlocks Pro or Elite features in both the cloud terminal and Docker self-hosted deployments.
+  - q: Can I cancel or switch between monthly and annual billing?
+    a: Yes. Annual billing saves 20%, and you can manage receipts, license keys, or cancellation anytime in the self-serve customer portal.

@@ -107,11 +107,20 @@ consultant = CryptoQuantConsultant(store, lakehouse, journal_service, ml_brain, 
 
 from app.subsystems_router import build_subsystems_router  # noqa: E402
 from app.v6_router import build_v6_router  # noqa: E402
+from packages.apexaudit.router import build_apexaudit_router  # noqa: E402
 from packages.forgelaunch.router import build_forgelaunch_router  # noqa: E402
 
+fl_router = build_forgelaunch_router(settings.data_dir, mesh_router=mesh_router)
 app.include_router(build_subsystems_router(store, lakehouse, news_aggregator))
 app.include_router(build_v6_router(store=store, lakehouse=lakehouse, news_aggregator=news_aggregator))
-app.include_router(build_forgelaunch_router(settings.data_dir, mesh_router=mesh_router))
+app.include_router(fl_router)
+app.include_router(
+    build_apexaudit_router(
+        settings.data_dir,
+        public_key_provider=lambda: fl_router.gatekeeper.public_key,  # type: ignore[attr-defined]
+        revoked_ids_provider=fl_router.growth.revoked_set,  # type: ignore[attr-defined]
+    )
+)
 
 
 class CompilePromptRequest(BaseModel):

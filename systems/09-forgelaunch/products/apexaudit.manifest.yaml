@@ -1,0 +1,88 @@
+slug: apexaudit
+name: ApexAudit & FixForge
+tagline: Autonomous Website Flaw Scanner, Instant Before/After Preview Generator, Client AI Receptionist & Agency Deal CRM
+category: Agency & Conversion Automation
+status: LIVE
+theme_preset: agency_editorial
+hero_headline: Find broken websites, build live fixed previews, and close clients faster.
+hero_subheadline: Scan any business website across 7 revenue-critical vectors, quantify lost leads in USD, and auto-generate a shareable live Before-vs-After website preview plus embeddable AI receptionist in under 30 seconds.
+cta_primary_label: Launch ApexAudit Studio
+live_url: https://apexaudit-web-547694679981.europe-west2.run.app
+repo_path: systems/01-apexaudit
+deployment_mode: Cloud-hosted or self-hosted via Docker
+incumbent_monthly_usd: 297
+metrics_strip:
+  - value: "7 Vectors"
+    label: Speed, Mobile, SEO, SSL, UX & Leads
+  - value: "<30s"
+    label: Live Before/After Site Preview
+  - value: "1 Client"
+    label: Pays for 3+ Years of Pro
+  - value: "100%"
+    label: White-Label Client Reports
+highlights:
+  - ProspectRadar zero-cost business lead discovery by city & niche via OpenStreetMap Overpass + bulk CSV import
+  - DeepAudit 7-vector website flaw engine + Competitor X-Ray benchmarking side-by-side against top local rivals
+  - Instant FixForge Before/After Studio — auto-generates a modern fixed website preview + embeddable RAG AI lead receptionist
+  - Shareable interactive client audit links (/r/<token>) with estimated monthly USD revenue leakage & one-click ROI breakdown
+  - Approval-gated OutreachForge (email, WhatsApp & LinkedIn drafts + SPF/DKIM/DMARC check) wired to Kanban DealCRM & USD proposals
+workflow_steps:
+  - step: "01"
+    title: Discover & audit prospects in seconds
+    detail: Search any niche and city or paste a URL to score speed, mobile layout, SEO, security headers, and conversion leakage.
+  - step: "02"
+    title: Auto-build a live fixed preview
+    detail: FixForge extracts the prospect's brand identity and generates a shareable Before/After preview + custom AI receptionist demo.
+  - step: "03"
+    title: Send proof & close retainers
+    detail: Share the interactive scorecard link via approval-gated outreach, send a USD proposal, and track ongoing retainer wins in ClientPortal.
+competitor_comparison:
+  - capability: Multi-Vector Website Audits & White-Label Reports
+    incumbent: "$99/mo (MyWebAudit / SEOptimer)"
+    ours: Included
+  - capability: Instant Auto-Built Fixed Website Previews
+    incumbent: "Manual ($500+ designer time)"
+    ours: Automated in <30s
+  - capability: Embeddable Client AI Lead Receptionist
+    incumbent: "$99/mo (Intercom / Drift)"
+    ours: Included
+  - capability: Prospect Discovery, Outreach & Agency CRM
+    incumbent: "$99/mo (Apollo + Pipedrive)"
+    ours: Included
+tiers:
+  - id: free
+    name: Freelancer Starter
+    price_usd: 0
+    billing_period: forever
+    badge: FREE FOREVER
+    features:
+      - Up to 15 live 7-vector website audits per month
+      - Interactive USD revenue-leak calculator & shareable report links
+      - Full Docker self-hosting option
+  - id: pro
+    name: Agency Pro
+    price_usd: 49
+    billing_period: monthly
+    badge: MOST POPULAR
+    highlighted: true
+    features:
+      - Unlimited 7-vector DeepAudits & Competitor X-Ray benchmarks
+      - Unlimited FixForge Before/After website previews & HTML exports
+      - Embeddable RAG AI Receptionist chatbot builder for clients
+      - Approval-gated OutreachForge + Kanban DealCRM & USD proposals
+  - id: elite
+    name: White-Label Scale
+    price_usd: 149
+    billing_period: monthly
+    badge: WHITE-LABEL
+    features:
+      - Custom agency branding, logo & white-label client retainer portals
+      - Full REST API access for bulk automated prospecting pipelines
+      - Unlimited team seats & commercial resale license for all FixForge deliverables
+faqs:
+  - q: How does FixForge build a fixed preview so quickly?
+    a: DeepAudit extracts the target business's verified name, services, color cues, contact details, and missing conversion elements, then compiles a responsive modern landing page and RAG chatbot grounded exclusively on their public site data.
+  - q: Does OutreachForge auto-spam cold emails?
+    a: No. Every outreach draft requires explicit human approval before export/send, includes mandatory opt-out compliance, and checks DNS SPF/DKIM/DMARC domain health first.
+  - q: Can I export the generated website and chatbot to hand off to my client?
+    a: Yes. Every FixForge preview exports as clean, dependency-free HTML/CSS/JS plus a single embeddable chatbot script tag you can deploy anywhere.
