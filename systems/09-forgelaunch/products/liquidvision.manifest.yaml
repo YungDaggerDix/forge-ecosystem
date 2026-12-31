@@ -1,0 +1,91 @@
+slug: liquidvision
+name: LiquidVision (LQDVSN)
+tagline: Fluid Media. Zero Friction — Native VLC Replacement with HDR Tone-Mapping, Dialogue Boost & Offline AI Subtitles
+category: Media & Cinema
+status: BETA
+theme_preset: cinema_studio
+hero_headline: Play everything. Beautifully.
+hero_subheadline: A sleek, native cross-platform successor to VLC built with Rust, Tauri v2, and dynamically linked LGPL libmpv + libplacebo — featuring perceptual BT.2390 HDR tone-mapping, bidirectional frame-stepping, 1-click Dialogue Boost, offline Whisper AI subtitles, and an instant Lossless Clip Studio.
+cta_primary_label: Launch Interactive Demo
+live_url: https://liquidvision.cloud.run
+repo_path: apps/desktop
+deployment_mode: Native Desktop (Windows .msi, macOS .dmg, Linux .AppImage/.deb) + Live Web Preview
+incumbent_monthly_usd: 15
+metrics_strip:
+  - value: "$9.99"
+    label: One-Time Lifetime Pro
+  - value: "0%"
+    label: Ads or Telemetry
+  - value: "BT.2390"
+    label: Live HDR Tone-Mapping
+  - value: "100%"
+    label: Offline AI Subtitles
+highlights:
+  - Dynamic LGPLv2.1+ libmpv + libplacebo engine with zero GPL dependencies across 476 audited Rust crates
+  - Full VLC-parity Studio Menu Bar (Media, Playback, Audio, Video, Subtitle, Tools, View, Visor, Help) & Two-Tier Dock ON by default
+  - Guaranteed audible playback via direct OS audio fast-path + 1-click FFmpeg.wasm AC-3/DTS silent-MKV audio rescue
+  - Built-in Renderer & Cast (2nd Monitor / HDMI TV BroadcastChannel window, Chromecast/AirPlay Remote Playback, native display move)
+  - Exact VLC Classic hotkeys + Ctrl+R Convert/Save (FFmpeg.wasm), Ctrl+I Media Info, Ctrl+P Preferences, and Shift+E backward frame-step
+  - Optional Visor AI multimodal extension (frame + 4s audio capture, gemini-helium / gemini-4-neon, live search grounding & local player actions)
+workflow_steps:
+  - step: "01"
+    title: Drop any local video, audio, or subtitle file
+    detail: Open files directly from your PC with zero uploads — includes 1-click in-browser AC-3/DTS MKV audio rescue via FFmpeg.wasm.
+  - step: "02"
+    title: Use full Studio controls, DSP & TV Renderer
+    detail: Adjust speed, Stereo Mode, Audio Device, Visualizations, HDR tone-mapping, CAS shaders, or cast to a 2nd monitor/TV.
+  - step: "03"
+    title: Ask Visor AI, resync, convert & clip locally
+    detail: Ask "who is this actor?", "which album is this song from?", or "convert this file to MP4" straight from the built-in Visor copilot.
+competitor_comparison:
+  - capability: Universal Codecs, Studio Menus & Hotkeys
+    incumbent: "VLC 3.x (Dated Qt UI)"
+    ours: "Full 9-Menu Parity + Modern Glass Dock"
+  - capability: Backward Frame Stepping (Shift+E / ,)
+    incumbent: "Broken / Missing in VLC"
+    ours: "Exact bidirectional frame-step"
+  - capability: 4K HDR → SDR Tone-Mapping & Shaders
+    incumbent: "Washed-out on SDR displays"
+    ours: "libplacebo BT.2390 + CAS / Anime4K"
+  - capability: Built-In Multimodal AI Copilot (Visor)
+    incumbent: "Not available in VLC"
+    ours: "Frame/audio recognition + player tool calls"
+  - capability: In-App Format Converter & MKV Audio Rescue
+    incumbent: "Complex CLI/dialog transcoding"
+    ours: "1-click local FFmpeg.wasm Convert / Save"
+tiers:
+  - id: free
+    name: Free PoC & Core Player
+    price_usd: 0
+    billing_period: forever
+    badge: FREE POC PREVIEW
+    features:
+      - Full VLC-parity Studio Menu Bar, Two-Tier Dock & Cast/Renderer
+      - Universal libmpv playback, BT.2390 HDR tone-mapping & VLC Classic hotkeys
+      - All Pro + Visor AI features unlocked during free Proof-of-Concept preview
+  - id: pro
+    name: LiquidVision Pro (One-Time)
+    price_usd: 9.99
+    billing_period: forever
+    badge: EARLY-BIRD LIFETIME
+    highlighted: true
+    features:
+      - Offline Ed25519 lifetime license key (no account or subscription ever)
+      - Offline local Whisper AI subtitles & 2-Point FPS Drift Auto-Resync
+      - Dual subtitles, Dialogue Boost DSP, GPU Shaders & Lossless Clip Studio
+  - id: elite
+    name: LiquidVision Pro + Visor AI Suite
+    price_usd: 14.99
+    billing_period: forever
+    badge: COMPLETE LIFETIME + AI
+    features:
+      - Everything in LiquidVision Pro (Offline Whisper AI, FPS Drift Solver, Clip Studio)
+      - Visor AI live frame capture ("Who is this actor on screen?") with Google Search grounding
+      - 4s live audio sampling ("Which album is this song from?") & natural-language FFmpeg conversions
+faqs:
+  - q: Can I open my own video files on the live web demo right now?
+    a: Yes. Click Open Media File or drag-and-drop any local MKV, MP4, WebM, MOV, FLAC, MP3, WAV, or SRT/VTT file onto the player. Everything plays 100% locally with guaranteed direct OS audio and a 1-click FFmpeg.wasm audio-rescue banner if your MKV uses Dolby AC-3/DTS.
+  - q: Does Visor AI require an account or paid API key?
+    a: Player actions (speed, seek, Dialogue Boost, Cast/Renderer) and local FFmpeg.wasm conversions ("convert this file to MP4") work 100% offline with zero key. Optional BYOK Gemini API keys unlock live actor, scene, and song/album recognition via gemini-helium / gemini-4-neon with Google Search grounding.
+  - q: How do I get the full MKV/HEVC/AC-3 native PC app?
+    a: The native Tauri v2 desktop app (bundling LGPL libmpv) is compiled for Windows (.msi), macOS (.dmg), and Linux (.AppImage/.deb) via GitHub Actions.
